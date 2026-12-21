@@ -6,6 +6,7 @@ namespace AShare.Windows;
 public partial class MainWindow : Window
 {
     private readonly VirtualDisplayDriverClient driver = new();
+    private readonly VirtualDisplayDriverInstaller driverInstaller = new();
 
     public MainWindow()
     {
@@ -26,6 +27,23 @@ public partial class MainWindow : Window
     private async void RemoveDisplayButton_Click(object sender, RoutedEventArgs e)
     {
         await SetDisplayCountAsync(0);
+    }
+
+    private async void InstallDriverButton_Click(object sender, RoutedEventArgs e)
+    {
+        InstallDriverButton.IsEnabled = false;
+        DriverStatus.Text = "Downloading and checking the signed driver…";
+
+        try
+        {
+            await driverInstaller.InstallAsync();
+            await RefreshDriverStatusAsync("Driver setup finished. Checking the driver…");
+        }
+        catch (Exception exception)
+        {
+            var message = $"Driver setup did not finish: {exception.Message}";
+            await RefreshDriverStatusAsync(message);
+        }
     }
 
     private async Task SetDisplayCountAsync(int count)
@@ -59,6 +77,7 @@ public partial class MainWindow : Window
             if (await driver.IsAvailableAsync())
             {
                 DriverStatus.Text = statusMessage ?? "Driver is ready. Add one virtual screen when you need it.";
+                InstallDriverButton.IsEnabled = false;
                 AddDisplayButton.IsEnabled = true;
                 RemoveDisplayButton.IsEnabled = true;
                 return;
@@ -68,7 +87,8 @@ public partial class MainWindow : Window
         {
         }
 
-        DriverStatus.Text = "Virtual display driver is not installed or is not running.";
+        DriverStatus.Text = statusMessage ?? "Virtual display driver is not installed or is not running.";
+        InstallDriverButton.IsEnabled = true;
         AddDisplayButton.IsEnabled = false;
         RemoveDisplayButton.IsEnabled = false;
     }

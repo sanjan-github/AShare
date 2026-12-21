@@ -10,6 +10,10 @@
       <TextBlock Text="Second screen" Margin="0,8,0,28" FontSize="16" Foreground="#465B5A"/>
       <TextBlock Text="Virtual display driver" FontSize="18" FontWeight="SemiBold" Foreground="#123C3A"/>
       <TextBlock x:Name="DriverStatus" Text="Checking driver…" Margin="0,8,0,20" FontSize="14" Foreground="#465B5A"/>
+      <TextBlock Text="AShare can set up the signed driver. Windows asks for administrator approval."
+                 Margin="0,0,0,12" FontSize="13" Foreground="#465B5A" TextWrapping="Wrap"/>
+      <Button x:Name="InstallDriverButton" Content="Set up display driver" Click="InstallDriverButton_Click"
+              Width="190" HorizontalAlignment="Left" Padding="14,10" Margin="0,0,0,16" IsEnabled="False"/>
       <StackPanel Orientation="Horizontal">
         <Button x:Name="AddDisplayButton" Content="Turn screen on" Click="AddDisplayButton_Click"
                 MinWidth="150" Padding="14,10" Margin="0,0,12,0" IsEnabled="False"/>

@@ -14,4 +14,6 @@ The Android Gradle Plugin is published by Google. Verify its exact notices and t
 
 The Windows starter app uses .NET and WPF, with no third-party NuGet packages. .NET components have component-specific licences. See <https://dotnet.microsoft.com/en-us/platform/open-source>.
 
-No adb, FFmpeg, driver, or scrcpy binaries are bundled.
+AShare uses the Virtual Display Driver named-pipe interface and can install its signed driver package from the upstream 26.12.3 release. The driver is MIT-licensed; its notice is in `licenses/VirtualDisplayDriver-LICENSE.txt`. Upstream source and release: <https://github.com/VirtualDrivers/Virtual-Display-Driver>.
+
+No adb, FFmpeg, or scrcpy binaries are bundled.
