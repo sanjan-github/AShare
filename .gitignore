@@ -8,6 +8,8 @@ android/.gradle/
 android/local.properties
 windows/bin/
 windows/obj/
+windows/service/bin/
+windows/service/obj/
 
 # IDE files
 .idea/

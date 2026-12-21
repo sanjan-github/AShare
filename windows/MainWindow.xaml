@@ -1,99 +1,114 @@
 <Window x:Class="AShare.Windows.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="AShare" Height="740" Width="640"
-        MinHeight="560" MinWidth="480"
-        WindowStartupLocation="CenterScreen">
-  <ScrollViewer VerticalScrollBarVisibility="Auto" Background="#F5F8F8">
-  <Grid Margin="24">
-    <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Width="440">
-      <TextBlock Text="AShare" FontSize="32" FontWeight="SemiBold" Foreground="#123C3A"/>
-      <TextBlock Text="Second screen" Margin="0,8,0,28" FontSize="16" Foreground="#465B5A"/>
-      <TextBlock Text="Virtual display driver" FontSize="18" FontWeight="SemiBold" Foreground="#123C3A"/>
-      <TextBlock x:Name="DriverStatus" Text="Checking driver…" Margin="0,8,0,20" FontSize="14"
-                 Foreground="#465B5A" TextWrapping="Wrap" MaxHeight="88"
-                 ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
-      <TextBlock x:Name="DriverHelp" Text="AShare can set up the signed driver. Windows asks for administrator approval."
-                 Margin="0,0,0,12" FontSize="13" Foreground="#465B5A" TextWrapping="Wrap"/>
-      <Button x:Name="InstallDriverButton" Content="Set up display driver" Click="InstallDriverButton_Click"
-              Width="190" HorizontalAlignment="Left" Padding="14,10" Margin="0,0,0,16" IsEnabled="False"/>
-      <Button x:Name="AdministratorButton" Content="Restart AShare as administrator" Click="AdministratorButton_Click"
-              Width="230" HorizontalAlignment="Left" Padding="14,10" Margin="0,0,0,16" Visibility="Collapsed"/>
-      <Button x:Name="RetryDriverButton" Content="Check driver connection again" Click="RetryDriverButton_Click"
-              Width="230" HorizontalAlignment="Left" Padding="14,10" Margin="0,0,0,16" Visibility="Collapsed"/>
-      <ProgressBar x:Name="DriverProgress" Height="8" Margin="0,-8,0,16" Minimum="0" Maximum="100"
-                   Visibility="Collapsed" IsIndeterminate="True"/>
-      <StackPanel Orientation="Horizontal">
-        <Button x:Name="AddDisplayButton" Content="Turn screen on" Click="AddDisplayButton_Click"
-                MinWidth="150" Padding="14,10" Margin="0,0,12,0" IsEnabled="False"/>
-        <Button x:Name="RemoveDisplayButton" Content="Turn screen off" Click="RemoveDisplayButton_Click"
-                MinWidth="150" Padding="14,10" IsEnabled="False"/>
-      </StackPanel>
-      <TextBlock Text="USB phone connection" Margin="0,24,0,0" FontSize="18"
-                 FontWeight="SemiBold" Foreground="#123C3A"/>
-      <TextBlock x:Name="PhoneStatus" Text="Open AShare on your phone, then connect it by USB."
-                 Margin="0,8,0,12" FontSize="14" Foreground="#465B5A" TextWrapping="Wrap"/>
-      <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
-        <TextBlock Text="Frame rate:" VerticalAlignment="Center" Margin="0,0,12,0"
-                   FontSize="14" Foreground="#123C3A"/>
-        <RadioButton x:Name="Fps60Radio" Content="60 fps (save battery)" GroupName="FrameRate"
-                     IsChecked="True" Checked="FrameRateRadio_Checked"
-                     VerticalAlignment="Center" Margin="0,0,14,0" Foreground="#123C3A"/>
-        <RadioButton x:Name="Fps120Radio" Content="120 fps (smooth)" GroupName="FrameRate"
-                     Checked="FrameRateRadio_Checked"
-                     VerticalAlignment="Center" Foreground="#123C3A"/>
-      </StackPanel>
-      <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
-        <TextBlock Text="Audio:" VerticalAlignment="Center" Margin="0,0,12,0"
-                   FontSize="14" Foreground="#123C3A"/>
-        <RadioButton x:Name="AudioPhoneOnlyRadio" Content="Phone only" GroupName="AudioRoute"
-                     Checked="AudioRouteRadio_Checked"
-                     VerticalAlignment="Center" Margin="0,0,12,0" Foreground="#123C3A"/>
-        <RadioButton x:Name="AudioPhoneRadio" Content="Phone + Laptop" GroupName="AudioRoute"
-                     IsChecked="True" Checked="AudioRouteRadio_Checked"
-                     VerticalAlignment="Center" Margin="0,0,12,0" Foreground="#123C3A"/>
-        <RadioButton x:Name="AudioLaptopRadio" Content="Laptop only" GroupName="AudioRoute"
-                     Checked="AudioRouteRadio_Checked"
-                     VerticalAlignment="Center" Foreground="#123C3A"/>
-      </StackPanel>
-      <StackPanel x:Name="AudioDriverPanel" Orientation="Vertical" Margin="0,0,0,12" Visibility="Collapsed">
-        <StackPanel Orientation="Horizontal">
-          <Button x:Name="InstallAudioDriverButton" Content="Set up Phone-only audio driver" Click="InstallAudioDriverButton_Click"
-                  Padding="12,6" Margin="0,0,10,0"/>
-          <TextBlock x:Name="AudioDriverStatus" Text="Needed once for silent laptop speakers."
-                     VerticalAlignment="Center" FontSize="12" Foreground="#465B5A" TextWrapping="Wrap"/>
-        </StackPanel>
-        <ProgressBar x:Name="AudioDriverProgress" Height="8" Margin="0,6,0,0" Minimum="0" Maximum="100"
-                     Visibility="Collapsed" IsIndeterminate="True"/>
-      </StackPanel>
-      <StackPanel Orientation="Horizontal">
-        <Button x:Name="ConnectPhoneButton" Content="Connect phone" Click="ConnectPhoneButton_Click"
-                MinWidth="150" Padding="14,10" Margin="0,0,12,0"/>
-        <Button x:Name="DisconnectPhoneButton" Content="Disconnect phone" Click="DisconnectPhoneButton_Click"
-                MinWidth="150" Padding="14,10" IsEnabled="False"/>
-      </StackPanel>
-      <TextBlock Text="Wi-Fi phone connection" Margin="0,24,0,0" FontSize="18"
-                 FontWeight="SemiBold" Foreground="#123C3A"/>
-      <TextBlock x:Name="WifiStatus" Text="Connect both devices to the same Wi-Fi or hotspot, then start Wi-Fi pairing."
-                 Margin="0,8,0,12" FontSize="14" Foreground="#465B5A" TextWrapping="Wrap"/>
-      <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
-        <Button x:Name="StartWifiButton" Content="Start Wi-Fi pairing" Click="StartWifiButton_Click"
-                MinWidth="150" Padding="14,10" Margin="0,0,12,0"/>
-        <Button x:Name="StopWifiButton" Content="Stop Wi-Fi" Click="StopWifiButton_Click"
-                MinWidth="150" Padding="14,10" IsEnabled="False"/>
-      </StackPanel>
-      <StackPanel x:Name="WifiPairingPanel" Orientation="Horizontal" Visibility="Collapsed" Margin="0,4,0,0">
-        <Border BorderBrush="#C8D6D5" BorderThickness="1" Background="White" Padding="6" Margin="0,0,16,0">
-          <Image x:Name="WifiQrImage" Width="136" Height="136" Stretch="Uniform"/>
+        Title="AShare" Height="640" Width="560"
+        MinHeight="520" MinWidth="460"
+        WindowStartupLocation="CenterScreen"
+        Background="#F4F8F8">
+  <ScrollViewer VerticalScrollBarVisibility="Auto">
+    <Grid Margin="28">
+      <!-- One-time setup view (only shown if driver or background service is not ready) -->
+      <StackPanel x:Name="SetupView" Visibility="Collapsed" VerticalAlignment="Center" MaxWidth="440">
+        <TextBlock Text="AShare" FontSize="32" FontWeight="SemiBold" Foreground="#0F4C4A"/>
+        <TextBlock Text="Second screen for your phone" Margin="0,4,0,20" FontSize="15" Foreground="#4A6261"/>
+        <Border Background="White" BorderBrush="#D7E3E2" BorderThickness="1" CornerRadius="12" Padding="20">
+          <StackPanel>
+            <TextBlock Text="One-time setup" FontSize="18" FontWeight="SemiBold" Foreground="#0F4C4A"/>
+            <TextBlock x:Name="SetupStatus"
+                       Text="AShare will install the virtual display and background service once. Windows will ask for administrator approval during setup, and won't ask again when you open AShare."
+                       Margin="0,8,0,16" FontSize="14" Foreground="#4A6261" TextWrapping="Wrap"/>
+            <ProgressBar x:Name="SetupProgress" Height="8" Margin="0,0,0,14" Minimum="0" Maximum="100"
+                         Visibility="Collapsed" IsIndeterminate="True" Foreground="#0D7A75"/>
+            <Button x:Name="RunSetupButton" Content="Complete one-time setup" Click="RunSetupButton_Click"
+                    Padding="16,10" Background="#0D7A75" Foreground="White" BorderThickness="0"
+                    FontWeight="SemiBold" HorizontalAlignment="Left"/>
+          </StackPanel>
         </Border>
-        <StackPanel VerticalAlignment="Center" Width="270">
-          <TextBlock Text="Pairing code" FontSize="13" Foreground="#465B5A"/>
-          <TextBlock x:Name="WifiCodeText" Text="------" FontSize="26" FontWeight="Bold"
-                     Foreground="#123C3A" Margin="0,2,0,8"/>
-          <TextBlock x:Name="WifiNetworkText" Text="" FontSize="12" Foreground="#465B5A" TextWrapping="Wrap"/>
-        </StackPanel>
       </StackPanel>
-    </StackPanel>
-  </Grid>
+
+      <!-- Main calm view -->
+      <StackPanel x:Name="MainView" Visibility="Visible" MaxWidth="480">
+        <Grid Margin="0,0,0,18">
+          <StackPanel>
+            <TextBlock Text="AShare" FontSize="30" FontWeight="SemiBold" Foreground="#0F4C4A"/>
+            <TextBlock x:Name="MainStatus" Text="Ready — scan the QR code or connect a USB cable."
+                       Margin="0,4,0,0" FontSize="14" Foreground="#4A6261" TextWrapping="Wrap"/>
+          </StackPanel>
+          <Button x:Name="SettingsToggleButton" Content="Settings" Click="SettingsToggleButton_Click"
+                  HorizontalAlignment="Right" VerticalAlignment="Top"
+                  Padding="12,6" Background="White" BorderBrush="#C8D6D5" Foreground="#0F4C4A"/>
+        </Grid>
+
+        <!-- Wireless pairing card -->
+        <Border Background="White" BorderBrush="#D7E3E2" BorderThickness="1" CornerRadius="12" Padding="18" Margin="0,0,0,14">
+          <StackPanel>
+            <TextBlock Text="Connect over Wi-Fi" FontSize="16" FontWeight="SemiBold" Foreground="#0F4C4A"/>
+            <TextBlock x:Name="WifiStatus" Text="Starting Wi-Fi pairing…" Margin="0,4,0,12"
+                       FontSize="13" Foreground="#4A6261" TextWrapping="Wrap"/>
+            <StackPanel x:Name="WifiPairingPanel" Orientation="Horizontal" Visibility="Collapsed">
+              <Border BorderBrush="#D7E3E2" BorderThickness="1" CornerRadius="8" Background="White" Padding="6" Margin="0,0,16,0">
+                <Image x:Name="WifiQrImage" Width="140" Height="140" Stretch="Uniform"/>
+              </Border>
+              <StackPanel VerticalAlignment="Center" Width="250">
+                <TextBlock Text="Pairing code" FontSize="12" Foreground="#4A6261"/>
+                <TextBlock x:Name="WifiCodeText" Text="------" FontSize="28" FontWeight="Bold"
+                           Foreground="#0D7A75" Margin="0,2,0,8"/>
+                <TextBlock x:Name="WifiNetworkText" Text="" FontSize="12" Foreground="#4A6261" TextWrapping="Wrap"/>
+                <Button x:Name="RestartWifiButton" Content="New pairing code" Click="RestartWifiButton_Click"
+                        Margin="0,10,0,0" Padding="10,5" HorizontalAlignment="Left"
+                        Background="#EDF4F3" BorderThickness="0" Foreground="#0F4C4A"/>
+              </StackPanel>
+            </StackPanel>
+          </StackPanel>
+        </Border>
+
+        <!-- USB connection card -->
+        <Border Background="White" BorderBrush="#D7E3E2" BorderThickness="1" CornerRadius="12" Padding="18" Margin="0,0,0,14">
+          <StackPanel>
+            <TextBlock Text="Connect over USB" FontSize="16" FontWeight="SemiBold" Foreground="#0F4C4A"/>
+            <TextBlock x:Name="PhoneStatus" Text="Plug in your phone with USB debugging enabled."
+                       Margin="0,4,0,12" FontSize="13" Foreground="#4A6261" TextWrapping="Wrap"/>
+            <StackPanel Orientation="Horizontal">
+              <Button x:Name="ConnectPhoneButton" Content="Connect USB phone" Click="ConnectPhoneButton_Click"
+                      Padding="14,8" Margin="0,0,10,0" Background="#0D7A75" Foreground="White"
+                      BorderThickness="0" FontWeight="SemiBold"/>
+              <Button x:Name="DisconnectPhoneButton" Content="Disconnect" Click="DisconnectPhoneButton_Click"
+                      Padding="14,8" IsEnabled="False" Background="#EDF4F3" BorderThickness="0" Foreground="#0F4C4A"/>
+            </StackPanel>
+          </StackPanel>
+        </Border>
+
+        <!-- Collapsible settings panel -->
+        <Border x:Name="SettingsPanel" Visibility="Collapsed" Background="White" BorderBrush="#D7E3E2"
+                BorderThickness="1" CornerRadius="12" Padding="18">
+          <StackPanel>
+            <TextBlock Text="Settings" FontSize="16" FontWeight="SemiBold" Foreground="#0F4C4A" Margin="0,0,0,10"/>
+            <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
+              <TextBlock Text="Frame rate:" VerticalAlignment="Center" Width="90" FontSize="13" Foreground="#0F4C4A"/>
+              <RadioButton x:Name="Fps60Radio" Content="60 fps (save battery)" GroupName="FrameRate"
+                           IsChecked="True" Checked="FrameRateRadio_Checked"
+                           VerticalAlignment="Center" Margin="0,0,14,0" Foreground="#0F4C4A"/>
+              <RadioButton x:Name="Fps120Radio" Content="120 fps (smooth)" GroupName="FrameRate"
+                           Checked="FrameRateRadio_Checked" VerticalAlignment="Center" Foreground="#0F4C4A"/>
+            </StackPanel>
+            <StackPanel Orientation="Horizontal" Margin="0,0,0,14">
+              <TextBlock Text="Audio:" VerticalAlignment="Center" Width="90" FontSize="13" Foreground="#0F4C4A"/>
+              <RadioButton x:Name="AudioPhoneRadio" Content="Phone + Laptop" GroupName="AudioRoute"
+                           IsChecked="True" Checked="AudioRouteRadio_Checked"
+                           VerticalAlignment="Center" Margin="0,0,14,0" Foreground="#0F4C4A"/>
+              <RadioButton x:Name="AudioLaptopRadio" Content="Laptop only" GroupName="AudioRoute"
+                           Checked="AudioRouteRadio_Checked" VerticalAlignment="Center" Foreground="#0F4C4A"/>
+            </StackPanel>
+            <StackPanel Orientation="Horizontal">
+              <Button x:Name="TurnScreenOffButton" Content="Turn virtual screen off" Click="TurnScreenOffButton_Click"
+                      Padding="10,6" Margin="0,0,10,0" Background="#EDF4F3" BorderThickness="0" Foreground="#0F4C4A"/>
+              <Button x:Name="RepairDriverButton" Content="Repair display driver" Click="RepairDriverButton_Click"
+                      Padding="10,6" Background="#EDF4F3" BorderThickness="0" Foreground="#0F4C4A"/>
+            </StackPanel>
+            <TextBlock x:Name="SettingsStatus" Text="" Margin="0,8,0,0" FontSize="12" Foreground="#4A6261" TextWrapping="Wrap"/>
+          </StackPanel>
+        </Border>
+      </StackPanel>
+    </Grid>
   </ScrollViewer>
 </Window>

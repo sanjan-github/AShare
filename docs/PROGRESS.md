@@ -51,13 +51,14 @@
 - [x] Highlight the selected laptop card in Android **Find laptop** list.
 - [x] Add in-app QR code scanner (`zxing-android-embedded`, Apache 2.0) and remove manual IP entry on Android; **Connect over Wi-Fi** now auto-discovers the laptop using only the 6-digit code.
 - [x] Add Developer options & USB debugging detection with brand-specific guides (`UsbDebuggingHelper`).
-- [x] Auto-enable the virtual display on connect and turn it off on app exit (`MainWindow.xaml.cs`).
-- [x] Add **Phone only** audio mode with in-app setup for the signed MIT-licensed `VirtualDrivers/Virtual-Audio-Driver` (`25.7.14`), synced with Windows and Android's ongoing notification.
-- [ ] Confirm touch input, audio routing (**Phone only** / **Phone + Laptop** / **Laptop only**), ongoing notification, and in-app QR scanner on-device.
+- [x] Add `AShare.Service` background Windows Service (`AShareService`) so normal users run AShare with zero Admin prompts after one-time setup, and auto-recover Code 43 safely without spamming the driver pipe.
+- [x] Redesign Windows and Android home screens to a clean, calm layout with Settings panels and remove the incompatible `Virtual-Audio-Driver` (`Code 52` / `0xC0000428`).
+- [ ] Confirm one-time Windows service setup, zero-Admin launch, Wi-Fi QR pairing, touch input, and audio routing (**Phone + Laptop** / **Laptop only**) on-device.
 
 ## Blockers
 
-- Phase 6 core features (touch input, audio routing selector, ongoing Android notification, and selected-laptop highlight) are built for both Windows (`0 Warning(s), 0 Error(s)`) and Android (`BUILD SUCCESSFUL`); full UI/theme polish is deferred to the last step per owner request.
+- Broken `VirtualAudioDriver` (`ROOT\MEDIA\0000`, `oem289.inf`, Code 52) was removed from Windows and from AShare.
+- `AShare.Service` + clean Windows/Android UIs are built (`0 Warning(s), 0 Error(s)` on Windows; `BUILD SUCCESSFUL` on Android) and installed on `SM_M346B`. Ready for on-device verification before moving to Phase 8 (Control Phone mode).
 - This workspace has a local .NET 10 SDK in `.dotnet/`; it is ignored by Git.
 
 Phase 6 is built and ready for on-device testing.

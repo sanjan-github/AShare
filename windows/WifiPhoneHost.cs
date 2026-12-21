@@ -121,7 +121,7 @@ internal sealed class WifiPhoneHost
             await SendAudioRouteCoreAsync(audioMode, CancellationToken.None);
             if (audioMode != 1)
             {
-                var newAudio = new WasapiAudioStreamer(SendFrameAsync, preferVirtualAudioDevice: audioMode == 2);
+                var newAudio = new WasapiAudioStreamer(SendFrameAsync);
                 audioStreamer = newAudio;
                 newAudio.Start();
             }
@@ -167,7 +167,7 @@ internal sealed class WifiPhoneHost
 
         if (audioMode != 1 && activeStream is not null && activeDisplay is not null)
         {
-            var newAudio = new WasapiAudioStreamer(SendFrameAsync, preferVirtualAudioDevice: audioMode == 2);
+            var newAudio = new WasapiAudioStreamer(SendFrameAsync);
             audioStreamer = newAudio;
             newAudio.Start();
         }

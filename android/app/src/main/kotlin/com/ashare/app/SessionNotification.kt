@@ -54,11 +54,7 @@ internal object SessionNotification {
       PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
     )
 
-    val audioLabel = when (audioMode) {
-      2 -> "Phone only"
-      1 -> "Laptop only"
-      else -> "Phone + Laptop"
-    }
+    val audioLabel = if (audioMode == 1) "Laptop only" else "Phone + Laptop"
     val notification = Notification.Builder(context, CHANNEL_ID)
       .setSmallIcon(android.R.drawable.ic_media_play)
       .setContentTitle("AShare • Connected ($transport)")

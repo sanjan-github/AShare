@@ -19,6 +19,4 @@ AShare bundles `adb.exe`, `AdbWinApi.dll`, `AdbWinUsbApi.dll`, and `libwinpthrea
 
 AShare uses the Virtual Display Driver named-pipe interface and can install its signed driver package from the upstream 26.12.3 release. The driver is MIT-licensed; its notice is in `licenses/VirtualDisplayDriver-LICENSE.txt`. Upstream source and release: <https://github.com/VirtualDrivers/Virtual-Display-Driver>.
 
-AShare can also install the signed Virtual Audio Driver package from the upstream 25.7.14 release for Phone-only audio capture. The driver is MIT-licensed; its notice is in `licenses/VirtualAudioDriver-LICENSE.txt`. Upstream source and release: <https://github.com/VirtualDrivers/Virtual-Audio-Driver>.
-
 FFmpeg and scrcpy are not bundled.

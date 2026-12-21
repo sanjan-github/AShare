@@ -11,8 +11,6 @@ internal sealed class WasapiAudioStreamer : IDisposable
 {
     private const int ERender = 0;
     private const int EConsole = 0;
-    private const uint DeviceStateActive = 0x00000001;
-    private const uint StgmRead = 0x00000000;
     private const uint ClsctxAll = 23;
     private const int AudclntShareModeShared = 0;
     private const uint AudclntStreamFlagsLoopback = 0x00020000;
@@ -27,16 +25,12 @@ internal sealed class WasapiAudioStreamer : IDisposable
     private static readonly Guid SubtypeIeeeFloat = new("00000003-0000-0010-8000-00AA00389B71");
 
     private readonly Func<byte, byte[], CancellationToken, Task> sendFrameAsync;
-    private readonly bool preferVirtualAudioDevice;
     private readonly CancellationTokenSource stopSource = new();
     private Task? streamTask;
 
-    public WasapiAudioStreamer(
-        Func<byte, byte[], CancellationToken, Task> sendFrameAsync,
-        bool preferVirtualAudioDevice = false)
+    public WasapiAudioStreamer(Func<byte, byte[], CancellationToken, Task> sendFrameAsync)
     {
         this.sendFrameAsync = sendFrameAsync;
-        this.preferVirtualAudioDevice = preferVirtualAudioDevice;
     }
 
     public void Start()
@@ -82,14 +76,7 @@ internal sealed class WasapiAudioStreamer : IDisposable
             enumerator = (IMMDeviceEnumerator)(Activator.CreateInstance(enumType)
                 ?? throw new IOException("Could not create Windows audio enumerator."));
 
-            if (preferVirtualAudioDevice)
-            {
-                device = TryFindVirtualAudioEndpoint(enumerator);
-            }
-            if (device is null)
-            {
-                ThrowIfFailed(enumerator.GetDefaultAudioEndpoint(ERender, EConsole, out device), "GetDefaultAudioEndpoint");
-            }
+            ThrowIfFailed(enumerator.GetDefaultAudioEndpoint(ERender, EConsole, out device), "GetDefaultAudioEndpoint");
             var iidAudioClient = IidIAudioClient;
             ThrowIfFailed(device.Activate(ref iidAudioClient, ClsctxAll, IntPtr.Zero, out var clientObj), "Activate(IAudioClient)");
             audioClient = (IAudioClient)clientObj;
@@ -288,107 +275,12 @@ internal sealed class WasapiAudioStreamer : IDisposable
         public ushort cbSize;
     }
 
-    private static IMMDevice? TryFindVirtualAudioEndpoint(IMMDeviceEnumerator enumerator)
-    {
-        if (enumerator.EnumAudioEndpoints(ERender, DeviceStateActive, out var collectionObj) < 0 ||
-            collectionObj is not IMMDeviceCollection collection)
-        {
-            return null;
-        }
-
-        try
-        {
-            if (collection.GetCount(out var count) < 0)
-            {
-                return null;
-            }
-
-            var key = new PROPERTYKEY
-            {
-                fmtid = new Guid("a45c254e-df1c-4efd-8020-67d146a850e0"),
-                pid = 14 // PKEY_Device_FriendlyName
-            };
-
-            for (uint i = 0; i < count; i++)
-            {
-                if (collection.Item(i, out var candidate) < 0) continue;
-                try
-                {
-                    if (candidate.OpenPropertyStore(StgmRead, out var store) >= 0)
-                    {
-                        try
-                        {
-                            if (store.GetValue(ref key, out var prop) >= 0)
-                            {
-                                var name = prop.vt == 31 && prop.pwszVal != IntPtr.Zero
-                                    ? Marshal.PtrToStringUni(prop.pwszVal)
-                                    : null;
-                                PropVariantClear(ref prop);
-                                if (name is not null && name.Contains("Virtual Audio", StringComparison.OrdinalIgnoreCase))
-                                {
-                                    return candidate;
-                                }
-                            }
-                        }
-                        finally
-                        {
-                            Marshal.ReleaseComObject(store);
-                        }
-                    }
-                }
-                catch (COMException)
-                {
-                    // Ignore unreadable endpoint.
-                }
-
-                Marshal.ReleaseComObject(candidate);
-            }
-        }
-        finally
-        {
-            Marshal.ReleaseComObject(collection);
-        }
-
-        return null;
-    }
-
-    [DllImport("ole32.dll")]
-    private static extern int PropVariantClear(ref PROPVARIANT pvar);
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct PROPERTYKEY
-    {
-        public Guid fmtid;
-        public uint pid;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct PROPVARIANT
-    {
-        public ushort vt;
-        public ushort wReserved1;
-        public ushort wReserved2;
-        public ushort wReserved3;
-        public IntPtr pwszVal;
-        public IntPtr padding;
-    }
-
     [ComImport, Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     private interface IMMDeviceEnumerator
     {
-        [PreserveSig]
-        int EnumAudioEndpoints(int dataFlow, uint dwStateMask, [MarshalAs(UnmanagedType.IUnknown)] out object ppDevices);
+        int EnumAudioEndpoints(int dataFlow, uint dwStateMask, out IntPtr ppDevices);
         [PreserveSig]
         int GetDefaultAudioEndpoint(int dataFlow, int role, out IMMDevice ppEndpoint);
-    }
-
-    [ComImport, Guid("0BD7A1BE-7A1A-44DB-8397-CC5392387B5E"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    private interface IMMDeviceCollection
-    {
-        [PreserveSig]
-        int GetCount(out uint pcDevices);
-        [PreserveSig]
-        int Item(uint nDevice, out IMMDevice ppDevice);
     }
 
     [ComImport, Guid("D666063F-1587-4E43-81F1-B948E807363F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
@@ -396,19 +288,6 @@ internal sealed class WasapiAudioStreamer : IDisposable
     {
         [PreserveSig]
         int Activate(ref Guid iid, uint dwClsCtx, IntPtr pActivationParams, [MarshalAs(UnmanagedType.IUnknown)] out object ppInterface);
-        [PreserveSig]
-        int OpenPropertyStore(uint stgmAccess, out IPropertyStore ppProperties);
-    }
-
-    [ComImport, Guid("886d8eeb-8cf2-4446-8d02-cdba1dbdcf99"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    private interface IPropertyStore
-    {
-        [PreserveSig]
-        int GetCount(out uint cProps);
-        [PreserveSig]
-        int GetAt(uint iProp, out PROPERTYKEY pkey);
-        [PreserveSig]
-        int GetValue(ref PROPERTYKEY key, out PROPVARIANT pv);
     }
 
     [ComImport, Guid("1CB9AD4C-DBFA-4C32-B178-C2F568A703B2"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]

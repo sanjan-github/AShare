@@ -95,7 +95,8 @@ class MainActivity : ComponentActivity() {
 
   private var connectionStatus by mutableStateOf("Waiting for USB connection")
   private var usbDebugState by mutableStateOf<UsbDebuggingState?>(null)
-  private var audioMode by mutableStateOf(0) // 0 = Phone + Laptop, 1 = Laptop only, 2 = Phone only
+  private var showSettings by mutableStateOf(false)
+  private var audioMode by mutableStateOf(0) // 0 = Phone + Laptop, 1 = Laptop only
   private var wifiEnabled by mutableStateOf(true)
   private var wifiStatus by mutableStateOf("Turn on Wi-Fi pairing on Windows, then scan for your laptop.")
   private var discoveredHosts by mutableStateOf<List<DiscoveredHost>>(emptyList())
@@ -249,7 +250,45 @@ class MainActivity : ComponentActivity() {
                 .padding(horizontal = 20.dp, vertical = 32.dp),
               verticalArrangement = Arrangement.Top
             ) {
-              Text("AShare", style = MaterialTheme.typography.headlineMedium)
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+              ) {
+                Text("AShare", style = MaterialTheme.typography.headlineMedium)
+                OutlinedButton(onClick = { showSettings = !showSettings }) {
+                  Text(if (showSettings) "Close settings" else "Settings")
+                }
+              }
+
+              if (showSettings) {
+                Spacer(Modifier.height(10.dp))
+                Card(modifier = Modifier.fillMaxWidth()) {
+                  Column(modifier = Modifier.padding(12.dp)) {
+                    Text("Audio output", style = MaterialTheme.typography.titleSmall)
+                    Spacer(Modifier.height(6.dp))
+                    Row(modifier = Modifier.fillMaxWidth()) {
+                      if (audioMode == 0) {
+                        Button(onClick = { setAudioRouteFromPhone(0) }) { Text("Phone + Laptop") }
+                      } else {
+                        OutlinedButton(onClick = { setAudioRouteFromPhone(0) }) { Text("Phone + Laptop") }
+                      }
+                      Spacer(Modifier.width(10.dp))
+                      if (audioMode == 1) {
+                        Button(onClick = { setAudioRouteFromPhone(1) }) { Text("Laptop only") }
+                      } else {
+                        OutlinedButton(onClick = { setAudioRouteFromPhone(1) }) { Text("Laptop only") }
+                      }
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                      "Phone + Laptop streams Windows sound to your phone. Laptop only keeps sound on the PC.",
+                      style = MaterialTheme.typography.bodySmall,
+                      color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                  }
+                }
+              }
 
               Spacer(Modifier.height(10.dp))
               Card(modifier = Modifier.fillMaxWidth()) {
@@ -388,28 +427,7 @@ class MainActivity : ComponentActivity() {
                 Text(if (wifiConnecting) "Connecting over Wi-Fi…" else "Connect over Wi-Fi")
               }
 
-              Spacer(Modifier.height(18.dp))
-              Text("Audio output", style = MaterialTheme.typography.titleMedium)
-              Spacer(Modifier.height(6.dp))
-              Row(modifier = Modifier.fillMaxWidth()) {
-                if (audioMode == 2) {
-                  Button(onClick = { setAudioRouteFromPhone(2) }) { Text("Phone only") }
-                } else {
-                  OutlinedButton(onClick = { setAudioRouteFromPhone(2) }) { Text("Phone only") }
-                }
-                Spacer(Modifier.width(8.dp))
-                if (audioMode == 0) {
-                  Button(onClick = { setAudioRouteFromPhone(0) }) { Text("Phone + Laptop") }
-                } else {
-                  OutlinedButton(onClick = { setAudioRouteFromPhone(0) }) { Text("Phone + Laptop") }
-                }
-                Spacer(Modifier.width(8.dp))
-                if (audioMode == 1) {
-                  Button(onClick = { setAudioRouteFromPhone(1) }) { Text("Laptop only") }
-                } else {
-                  OutlinedButton(onClick = { setAudioRouteFromPhone(1) }) { Text("Laptop only") }
-                }
-              }
+              Spacer(Modifier.height(12.dp))
             }
           }
         }
@@ -685,12 +703,7 @@ class MainActivity : ComponentActivity() {
   }
 
   private fun toggleAudioRouteFromPhone() {
-    val nextMode = when (audioMode) {
-      2 -> 0
-      0 -> 1
-      else -> 2
-    }
-    setAudioRouteFromPhone(nextMode)
+    setAudioRouteFromPhone(if (audioMode == 1) 0 else 1)
   }
 
   private fun setAudioRouteFromPhone(mode: Int) {

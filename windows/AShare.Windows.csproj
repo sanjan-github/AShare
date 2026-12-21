@@ -7,10 +7,17 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <DefaultItemExcludes>$(DefaultItemExcludes);service\**</DefaultItemExcludes>
   </PropertyGroup>
   <ItemGroup>
     <Content Include="InstallVirtualDisplayDriver.ps1" CopyToOutputDirectory="PreserveNewest" />
-    <Content Include="InstallVirtualAudioDriver.ps1" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="tools\platform-tools\**\*" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
+  <Target Name="BuildAndCopyService" AfterTargets="Build">
+    <MSBuild Projects="service\AShare.Service.csproj" Properties="Configuration=$(Configuration);Platform=$(Platform)" Targets="Build" />
+    <ItemGroup>
+      <_ServiceFiles Include="service\bin\$(Configuration)\$(TargetFramework)\**\*.*" />
+    </ItemGroup>
+    <Copy SourceFiles="@(_ServiceFiles)" DestinationFolder="$(OutDir)service\%(RecursiveDir)" SkipUnchangedFiles="true" />
+  </Target>
 </Project>

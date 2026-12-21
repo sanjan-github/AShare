@@ -37,7 +37,7 @@ Immediately after Android sends `CONNECTED ASHARE/1`, both sides switch from UTF
 | `0x06` | `AUDIO_CONFIG` | Windows | `sampleRate` (4B BE int) + `channels` (4B BE int) + `bitsPerSample` (4B BE int) |
 | `0x07` | `AUDIO_PCM` | Windows | Signed 16-bit little-endian PCM audio samples |
 | `0x08` | `TOUCH_EVENT` | Android | `action` (1B: `0`=down, `1`=move, `2`=up) + `normX` (4B BE float `0..1`) + `normY` (4B BE float `0..1`) |
-| `0x09` | `AUDIO_ROUTE` | Either | `mode` (1B: `0`=Phone + Laptop, `1`=Laptop only, `2`=Phone only) |
+| `0x09` | `AUDIO_ROUTE` | Either | `mode` (1B: `0`=Phone + Laptop, `1`=Laptop only) |
 
 ## Phase 5: Wi-Fi and QR pairing
 
