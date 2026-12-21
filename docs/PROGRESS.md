@@ -1,6 +1,6 @@
 # Progress
 
-## Current phase: 6 — Touch, themes, settings, and audio routing
+## Current phase: 8 — Control Phone mode (or Phase 7 — Installer)
 
 - [x] Create repository and project documentation.
 - [x] Create Android Compose starter app.
@@ -53,12 +53,12 @@
 - [x] Add Developer options & USB debugging detection with brand-specific guides (`UsbDebuggingHelper`).
 - [x] Add `AShare.Service` background Windows Service (`AShareService`) so normal users run AShare with zero Admin prompts after one-time setup, and auto-recover Code 43 safely without spamming the driver pipe.
 - [x] Redesign Windows and Android home screens to a clean, calm layout with Settings panels and remove the incompatible `Virtual-Audio-Driver` (`Code 52` / `0xC0000428`).
-- [ ] Confirm one-time Windows service setup, zero-Admin launch, Wi-Fi QR pairing, touch input, and audio routing (**Phone + Laptop** / **Laptop only**) on-device.
+- [x] Confirm one-time Windows service setup, zero-Admin launch, Wi-Fi QR pairing, touch input, and audio routing (**Phone + Laptop** / **Laptop only**) on-device. Owner confirmed everything is working well.
 
 ## Blockers
 
-- Broken `VirtualAudioDriver` (`ROOT\MEDIA\0000`, `oem289.inf`, Code 52) was removed from Windows and from AShare.
-- `AShare.Service` + clean Windows/Android UIs are built (`0 Warning(s), 0 Error(s)` on Windows; `BUILD SUCCESSFUL` on Android) and installed on `SM_M346B`. Ready for on-device verification before moving to Phase 8 (Control Phone mode).
+- Phases 1–6 (Second Screen over USB & Wi-Fi/QR, 60/120 fps, audio routing, ongoing notification, touch input, `AShare.Service`, and clean UI) are confirmed working.
+- Next: Phase 8 (**Control Phone mode** — laptop mouse & keyboard controlling the phone) or Phase 7 (Windows installer + signed APK). Awaiting owner OK.
 - This workspace has a local .NET 10 SDK in `.dotnet/`; it is ignored by Git.
 
-Phase 6 is built and ready for on-device testing.
+Ready for next phase planning.
