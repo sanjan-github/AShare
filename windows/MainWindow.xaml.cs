@@ -50,6 +50,7 @@ public partial class MainWindow : Window
             await phoneConnection.ConnectAsync(status => PhoneStatus.Text = status);
             connected = true;
             DisconnectPhoneButton.IsEnabled = true;
+            await TryStartStreamingIfDisplayActiveAsync();
         }
         catch (Exception exception) when (exception is IOException or InvalidOperationException or TimeoutException or
                                              OperationCanceledException or System.Net.Sockets.SocketException or
@@ -144,10 +145,21 @@ public partial class MainWindow : Window
 
         try
         {
+            if (count == 0 && phoneConnection.IsConnected)
+            {
+                await phoneConnection.StopStreamingAsync();
+            }
+
             await driver.SetDisplayCountAsync(count);
             resultMessage = count == 1
                 ? "Virtual screen is on. Arrange it in Windows Display settings."
                 : "Virtual screen is off.";
+
+            if (count == 1 && phoneConnection.IsConnected)
+            {
+                await Task.Delay(500);
+                await TryStartStreamingIfDisplayActiveAsync();
+            }
         }
         catch (UnauthorizedAccessException)
         {
@@ -161,6 +173,28 @@ public partial class MainWindow : Window
         {
             await RefreshDriverStatusAsync(resultMessage);
         }
+    }
+
+    private async Task TryStartStreamingIfDisplayActiveAsync()
+    {
+        var display = VirtualDisplayLocator.FindVirtualDisplay();
+        if (display is null)
+        {
+            PhoneStatus.Text = "Phone connected over USB. Turn on the virtual screen to start streaming.";
+            return;
+        }
+
+        var activeDisplay = VirtualDisplayLocator.TrySetPreferredMode(display.Value, 1920, 1080, 120);
+        if (activeDisplay.RefreshRate < 120)
+        {
+            activeDisplay = VirtualDisplayLocator.TrySetPreferredMode(activeDisplay, 1920, 1080, 60);
+        }
+        await phoneConnection.StartStreamingAsync(
+            activeDisplay,
+            error => Dispatcher.BeginInvoke(() => PhoneStatus.Text = $"Streaming stopped: {error}"),
+            updated => Dispatcher.BeginInvoke(() =>
+                PhoneStatus.Text = $"Streaming virtual screen ({updated.Width}×{updated.Height} @ {updated.RefreshRate} fps) over USB."));
+        PhoneStatus.Text = $"Streaming virtual screen ({activeDisplay.Width}×{activeDisplay.Height} @ {activeDisplay.RefreshRate} fps) over USB.";
     }
 
     private async Task RefreshDriverStatusAsync(string? statusMessage = null)

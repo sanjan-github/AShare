@@ -1,6 +1,6 @@
 # Progress
 
-## Current phase: 3b — Video stream over USB
+## Current phase: 4 — High-FPS video and laptop audio (or Wi-Fi & QR pairing)
 
 - [x] Create repository and project documentation.
 - [x] Create Android Compose starter app.
@@ -24,12 +24,16 @@
 - [x] Build the Android loopback TCP listener and connection status into an APK.
 - [x] Bundle ADB in the Windows app and add USB phone detection, port forwarding, handshake, and disconnect controls.
 - [x] Check Phase 3a on the owner's phone; owner confirmed Windows shows the phone connected over USB.
-- [ ] Implement video streaming; Phase 3a only proves the apps can connect.
+- [x] Implement video streaming; Phase 3a only proves the apps can connect.
+- [x] Build Phase 3b Windows virtual display capture + Media Foundation H.264 streamer and Android MediaCodec player.
+- [x] Confirm on-device that the Windows virtual display appears on the phone over USB. Owner confirmed 1080p @ 60 fps streaming, automatic landscape, and aligned cursor.
+- [x] Request 1920×1080 @ 120 Hz on the virtual display (falling back to 60 Hz if unsupported).
 
 ## Blockers
 
 - Phase 2 (virtual display in Windows Display settings) and Phase 3a (USB phone handshake) are confirmed working.
-- Next: Phase 3b (video stream over USB) so the virtual display's picture appears on the phone.
+- Phase 3b (video stream over USB) is confirmed working at 1080p @ 60 fps with automatic landscape and aligned mouse cursor; 120 Hz virtual display mode is now requested by default.
+- Next: Phase 4 (smooth high-FPS hardware capture/encoding + laptop audio to phone) or Phase 5 (Wi-Fi + QR pairing), awaiting owner choice and OK.
 - This workspace has a local .NET 10 SDK in `.dotnet/`; it is ignored by Git.
 
-Phase 2 and Phase 3a are complete. Ready for Phase 3b planning.
+Phase 3b is complete. Ready for next phase planning.

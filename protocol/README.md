@@ -15,4 +15,22 @@ Messages are UTF-8 text lines terminated by LF. Protocol names and values are ca
 | 5 | Windows | `PONG` | Keepalive acknowledgment. |
 | End | Either | Close the TCP connection | End the session. |
 
-Only one phone session is accepted at a time. Phase 3a verifies USB connection and protocol reachability; it does not send screen video yet.
+Only one phone session is accepted at a time.
+
+## Phase 3b: Video stream over USB
+
+Immediately after Android sends `CONNECTED ASHARE/1`, both sides switch from UTF-8 text lines to length-prefixed binary frames on the same TCP connection:
+
+```
++----------+--------------------+-------------------------+
+| Type (1B)| Length (4B, BE)    | Payload (Length bytes)  |
++----------+--------------------+-------------------------+
+```
+
+| Type | Name | Sender | Payload |
+|---|---|---|---|
+| `0x01` | `VIDEO_CONFIG` | Windows | `width` (4B BE int) + `height` (4B BE int) + `fps` (4B BE int) |
+| `0x02` | `VIDEO_FRAME` | Windows | H.264 Annex-B encoded frame (NAL units with `00 00 00 01` start codes) |
+| `0x03` | `PING` | Android | Empty (0 bytes), sent every two seconds |
+| `0x04` | `PONG` | Windows | Empty (0 bytes), keepalive acknowledgment |
+| `0x05` | `DISCONNECT` | Either | Empty (0 bytes), clean session end |
