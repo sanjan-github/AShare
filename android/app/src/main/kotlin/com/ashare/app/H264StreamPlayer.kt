@@ -12,6 +12,7 @@ internal class H264StreamPlayer {
   private var surface: Surface? = null
   private var width = 0
   private var height = 0
+  private var fps = 60
 
   fun onSurfaceAvailable(newSurface: Surface) {
     synchronized(lock) {
@@ -29,12 +30,14 @@ internal class H264StreamPlayer {
     }
   }
 
-  fun configure(videoWidth: Int, videoHeight: Int) {
+  fun configure(videoWidth: Int, videoHeight: Int, videoFps: Int) {
     synchronized(lock) {
       if (videoWidth <= 0 || videoHeight <= 0) return
-      if (width == videoWidth && height == videoHeight && codec != null) return
+      val normalizedFps = videoFps.coerceIn(15, 120)
+      if (width == videoWidth && height == videoHeight && fps == normalizedFps && codec != null) return
       width = videoWidth
       height = videoHeight
+      fps = normalizedFps
       if (surface != null) {
         startDecoderLocked()
       }
@@ -92,6 +95,7 @@ internal class H264StreamPlayer {
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
         format.setInteger(MediaFormat.KEY_LOW_LATENCY, 1)
       }
+      format.setInteger(MediaFormat.KEY_OPERATING_RATE, fps)
       val decoder = MediaCodec.createDecoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
       decoder.configure(format, targetSurface, null, 0)
       decoder.start()

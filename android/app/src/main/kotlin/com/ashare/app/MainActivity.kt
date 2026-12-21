@@ -50,6 +50,7 @@ import java.util.concurrent.TimeUnit
 class MainActivity : ComponentActivity() {
   private val io = Executors.newSingleThreadExecutor()
   private val player = H264StreamPlayer()
+  private val audioPlayer = AudioStreamPlayer()
   @Volatile private var serverSocket: ServerSocket? = null
   @Volatile private var sessionSocket: Socket? = null
   @Volatile private var stopping = false
@@ -214,7 +215,8 @@ class MainActivity : ComponentActivity() {
               val buffer = ByteBuffer.wrap(payload).order(ByteOrder.BIG_ENDIAN)
               val videoWidth = buffer.int
               val videoHeight = buffer.int
-              player.configure(videoWidth, videoHeight)
+              val videoFps = buffer.int
+              player.configure(videoWidth, videoHeight, videoFps)
               runOnUiThread {
                 streamingWidth = videoWidth
                 streamingHeight = videoHeight
@@ -224,6 +226,20 @@ class MainActivity : ComponentActivity() {
           FRAME_TYPE_VIDEO_FRAME -> {
             if (payload.isNotEmpty()) {
               player.decodeFrame(payload)
+            }
+          }
+          FRAME_TYPE_AUDIO_CONFIG -> {
+            if (payload.size >= 12) {
+              val buffer = ByteBuffer.wrap(payload).order(ByteOrder.BIG_ENDIAN)
+              val sampleRate = buffer.int
+              val channels = buffer.int
+              val bitsPerSample = buffer.int
+              audioPlayer.configure(sampleRate, channels, bitsPerSample)
+            }
+          }
+          FRAME_TYPE_AUDIO_PCM -> {
+            if (payload.isNotEmpty()) {
+              audioPlayer.enqueuePcm(payload)
             }
           }
           FRAME_TYPE_PONG -> Unit
@@ -236,6 +252,7 @@ class MainActivity : ComponentActivity() {
       // The Windows app or USB link closed the session.
     } finally {
       pingScheduler?.shutdownNow()
+      audioPlayer.reset()
       player.reset()
       runOnUiThread {
         streamingWidth = 0
@@ -269,6 +286,7 @@ class MainActivity : ComponentActivity() {
 
   override fun onDestroy() {
     stopping = true
+    audioPlayer.reset()
     player.reset()
     try {
       sessionSocket?.close()
@@ -289,6 +307,8 @@ class MainActivity : ComponentActivity() {
     const val FRAME_TYPE_PING = 0x03
     const val FRAME_TYPE_PONG = 0x04
     const val FRAME_TYPE_DISCONNECT = 0x05
+    const val FRAME_TYPE_AUDIO_CONFIG = 0x06
+    const val FRAME_TYPE_AUDIO_PCM = 0x07
     const val MAX_FRAME_BYTES = 16 * 1024 * 1024
   }
 }

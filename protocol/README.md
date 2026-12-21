@@ -34,3 +34,5 @@ Immediately after Android sends `CONNECTED ASHARE/1`, both sides switch from UTF
 | `0x03` | `PING` | Android | Empty (0 bytes), sent every two seconds |
 | `0x04` | `PONG` | Windows | Empty (0 bytes), keepalive acknowledgment |
 | `0x05` | `DISCONNECT` | Either | Empty (0 bytes), clean session end |
+| `0x06` | `AUDIO_CONFIG` | Windows | `sampleRate` (4B BE int) + `channels` (4B BE int) + `bitsPerSample` (4B BE int) |
+| `0x07` | `AUDIO_PCM` | Windows | Signed 16-bit little-endian PCM audio samples |

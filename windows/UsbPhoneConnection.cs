@@ -14,6 +14,8 @@ internal sealed class UsbPhoneConnection
     public const byte FrameTypePing = 0x03;
     public const byte FrameTypePong = 0x04;
     public const byte FrameTypeDisconnect = 0x05;
+    public const byte FrameTypeAudioConfig = 0x06;
+    public const byte FrameTypeAudioPcm = 0x07;
 
     private const int DevicePort = 39081;
     private const string Hello = "HELLO ASHARE/1";
@@ -25,6 +27,7 @@ internal sealed class UsbPhoneConnection
     private NetworkStream? stream;
     private CancellationTokenSource? monitorCancellation;
     private H264ScreenStreamer? streamer;
+    private WasapiAudioStreamer? audioStreamer;
     private string? deviceSerial;
     private int hostPort;
 
@@ -105,6 +108,10 @@ internal sealed class UsbPhoneConnection
             var newStreamer = new H264ScreenStreamer(display, SendFrameAsync, onModeChanged);
             streamer = newStreamer;
             newStreamer.Start(onStreamError);
+
+            var newAudio = new WasapiAudioStreamer(SendFrameAsync);
+            audioStreamer = newAudio;
+            newAudio.Start();
         }
         finally
         {
@@ -250,6 +257,14 @@ internal sealed class UsbPhoneConnection
 
     private async Task StopStreamerCoreAsync()
     {
+        var activeAudio = audioStreamer;
+        audioStreamer = null;
+        if (activeAudio is not null)
+        {
+            await activeAudio.StopAsync();
+            activeAudio.Dispose();
+        }
+
         var activeStreamer = streamer;
         streamer = null;
         if (activeStreamer is not null)

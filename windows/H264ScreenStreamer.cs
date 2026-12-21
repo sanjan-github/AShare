@@ -108,7 +108,6 @@ internal sealed class H264ScreenStreamer : IDisposable
         await sendFrameAsync(UsbPhoneConnection.FrameTypeVideoConfig, configPayload, token);
 
         using var encoder = new MediaFoundationH264Encoder(width, height, fps);
-        var bgraBytes = new byte[width * height * 4];
         var nv12Bytes = new byte[width * height * 3 / 2];
 
         var desktopDc = GetDC(IntPtr.Zero);
@@ -167,6 +166,7 @@ internal sealed class H264ScreenStreamer : IDisposable
                     }
                 }
 
+                SetThreadDpiAwarenessContext(DpiAwarenessContextPerMonitorAwareV2);
                 if (!BitBlt(
                         memoryDc,
                         0,
@@ -182,8 +182,7 @@ internal sealed class H264ScreenStreamer : IDisposable
                 }
 
                 DrawCursorIfVisible(memoryDc, display);
-                Marshal.Copy(pixelBuffer, bgraBytes, 0, bgraBytes.Length);
-                ConvertBgraToNv12(bgraBytes, nv12Bytes, width, height);
+                ConvertBgraToNv12(pixelBuffer, nv12Bytes, width, height);
 
                 var timestamp100Ns = frameIndex * 10_000_000L / fps;
                 var duration100Ns = 10_000_000L / fps;
@@ -213,37 +212,42 @@ internal sealed class H264ScreenStreamer : IDisposable
         return false;
     }
 
-    private static void ConvertBgraToNv12(byte[] bgra, byte[] nv12, int width, int height)
+    private static unsafe void ConvertBgraToNv12(IntPtr bgraPtr, byte[] nv12, int width, int height)
     {
         var ySize = width * height;
         var stride = width * 4;
+        var srcBase = (byte*)bgraPtr;
 
-        Parallel.For(0, height, y =>
+        fixed (byte* dstBase = nv12)
         {
-            var rowOffset = y * stride;
-            var yRowOffset = y * width;
-            var uvRowOffset = ySize + (y >> 1) * width;
-            var writeUv = (y & 1) == 0;
-
-            for (var x = 0; x < width; x++)
+            var dst = dstBase;
+            Parallel.For(0, height, y =>
             {
-                var p = rowOffset + x * 4;
-                var b = bgra[p];
-                var g = bgra[p + 1];
-                var r = bgra[p + 2];
+                var rowPtr = srcBase + y * stride;
+                var yRowPtr = dst + y * width;
+                var uvRowPtr = dst + ySize + (y >> 1) * width;
+                var writeUv = (y & 1) == 0;
 
-                var yVal = ((66 * r + 129 * g + 25 * b + 128) >> 8) + 16;
-                nv12[yRowOffset + x] = (byte)Math.Clamp(yVal, 0, 255);
-
-                if (writeUv && (x & 1) == 0)
+                for (var x = 0; x < width; x++)
                 {
-                    var uVal = ((-38 * r - 74 * g + 112 * b + 128) >> 8) + 128;
-                    var vVal = ((112 * r - 94 * g - 18 * b + 128) >> 8) + 128;
-                    nv12[uvRowOffset + x] = (byte)Math.Clamp(uVal, 0, 255);
-                    nv12[uvRowOffset + x + 1] = (byte)Math.Clamp(vVal, 0, 255);
+                    var p = rowPtr + x * 4;
+                    var b = p[0];
+                    var g = p[1];
+                    var r = p[2];
+
+                    var yVal = ((66 * r + 129 * g + 25 * b + 128) >> 8) + 16;
+                    yRowPtr[x] = (byte)(yVal < 0 ? 0 : yVal > 255 ? 255 : yVal);
+
+                    if (writeUv && (x & 1) == 0)
+                    {
+                        var uVal = ((-38 * r - 74 * g + 112 * b + 128) >> 8) + 128;
+                        var vVal = ((112 * r - 94 * g - 18 * b + 128) >> 8) + 128;
+                        uvRowPtr[x] = (byte)(uVal < 0 ? 0 : uVal > 255 ? 255 : uVal);
+                        uvRowPtr[x + 1] = (byte)(vVal < 0 ? 0 : vVal > 255 ? 255 : vVal);
+                    }
                 }
-            }
-        });
+            });
+        }
     }
 
     private static void DrawCursorIfVisible(IntPtr targetDc, DisplayBounds display)
@@ -405,6 +409,7 @@ internal sealed class H264ScreenStreamer : IDisposable
         private const int MfETransformStreamChange = unchecked((int)0xC00D6D61);
 
         private static readonly Guid ClsidCmsH264EncoderMft = new("6ca50344-051a-4ded-9779-a43305165e35");
+        private static readonly Guid MftCategoryVideoEncoder = new("f79eac7d-e545-4387-bdee-d647d7bde42a");
         private static readonly Guid MfMediaTypeVideo = new("73646976-0000-0010-8000-00aa00389b71");
         private static readonly Guid MfVideoFormatH264 = new("34363248-0000-0010-8000-00aa00389b71");
         private static readonly Guid MfVideoFormatNv12 = new("3231564e-0000-0010-8000-00aa00389b71");
@@ -430,21 +435,7 @@ internal sealed class H264ScreenStreamer : IDisposable
             ThrowIfFailed(MFStartup(MfVersion, MfStartupNoSocket), "MFStartup");
             mfStarted = true;
 
-            var type = Type.GetTypeFromCLSID(ClsidCmsH264EncoderMft)
-                ?? throw new IOException("Windows H.264 encoder is unavailable.");
-            transform = (IMFTransform)(Activator.CreateInstance(type)
-                ?? throw new IOException("Windows could not create the H.264 encoder."));
-
-            if (transform is ICodecAPI codecApi)
-            {
-                object lowLatency = true;
-                codecApi.SetValue(CodecApiAvLowLatencyMode, ref lowLatency);
-                object gopSize = (uint)fps;
-                codecApi.SetValue(CodecApiAvEncMpvGopSize, ref gopSize);
-            }
-
-            ConfigureOutputType(width, height, fps);
-            ConfigureInputType(width, height, fps);
+            transform = TryCreateHardwareEncoder(width, height, fps) ?? CreateSoftwareEncoder(width, height, fps);
 
             ThrowIfFailed(transform.GetOutputStreamInfo(0, out var streamInfo), "GetOutputStreamInfo");
             providerAllocatesOutput = (streamInfo.dwFlags & MftOutputStreamProvidesSamples) != 0;
@@ -452,6 +443,97 @@ internal sealed class H264ScreenStreamer : IDisposable
 
             ThrowIfFailed(transform.ProcessMessage(MftMessageNotifyBeginStreaming, IntPtr.Zero), "BeginStreaming");
             ThrowIfFailed(transform.ProcessMessage(MftMessageNotifyStartOfStream, IntPtr.Zero), "StartOfStream");
+        }
+
+        private static IMFTransform? TryCreateHardwareEncoder(int width, int height, int fps)
+        {
+            var outputTypeInfo = new MFT_REGISTER_TYPE_INFO
+            {
+                guidMajorType = MfMediaTypeVideo,
+                guidSubtype = MfVideoFormatH264
+            };
+            const uint MftEnumFlagHardware = 0x00000004;
+            const uint MftEnumFlagSortAndFilter = 0x00000040;
+
+            var hr = MFTEnumEx(
+                MftCategoryVideoEncoder,
+                MftEnumFlagHardware | MftEnumFlagSortAndFilter,
+                IntPtr.Zero,
+                ref outputTypeInfo,
+                out var activatePtr,
+                out var count);
+
+            if (hr < 0 || activatePtr == IntPtr.Zero || count == 0)
+            {
+                return null;
+            }
+
+            try
+            {
+                var ptrSize = IntPtr.Size;
+                for (var i = 0; i < count; i++)
+                {
+                    var itemPtr = Marshal.ReadIntPtr(activatePtr, i * ptrSize);
+                    if (itemPtr == IntPtr.Zero) continue;
+                    var activate = (IMFActivate)Marshal.GetObjectForIUnknown(itemPtr);
+                    try
+                    {
+                        if (activate.ActivateObject(typeof(IMFTransform).GUID, out var obj) >= 0 &&
+                            obj is IMFTransform hwTransform)
+                        {
+                            try
+                            {
+                                ConfigureEncoder(hwTransform, width, height, fps);
+                                return hwTransform;
+                            }
+                            catch (COMException)
+                            {
+                                Marshal.ReleaseComObject(hwTransform);
+                            }
+                        }
+                    }
+                    finally
+                    {
+                        Marshal.ReleaseComObject(activate);
+                    }
+                }
+            }
+            finally
+            {
+                var ptrSize = IntPtr.Size;
+                for (var i = 0; i < count; i++)
+                {
+                    var itemPtr = Marshal.ReadIntPtr(activatePtr, i * ptrSize);
+                    if (itemPtr != IntPtr.Zero) Marshal.Release(itemPtr);
+                }
+                Marshal.FreeCoTaskMem(activatePtr);
+            }
+
+            return null;
+        }
+
+        private static IMFTransform CreateSoftwareEncoder(int width, int height, int fps)
+        {
+            var type = Type.GetTypeFromCLSID(ClsidCmsH264EncoderMft)
+                ?? throw new IOException("Windows H.264 encoder is unavailable.");
+            var swTransform = (IMFTransform)(Activator.CreateInstance(type)
+                ?? throw new IOException("Windows could not create the H.264 encoder."));
+            ConfigureEncoder(swTransform, width, height, fps);
+            return swTransform;
+        }
+
+        private static void ConfigureEncoder(IMFTransform target, int width, int height, int fps)
+        {
+            if (target is ICodecAPI codecApi)
+            {
+                object lowLatency = true;
+                codecApi.SetValue(CodecApiAvLowLatencyMode, ref lowLatency);
+                object gopSize = (uint)fps;
+                codecApi.SetValue(CodecApiAvEncMpvGopSize, ref gopSize);
+            }
+
+            ConfigureOutputType(target, width, height, fps);
+            ConfigureInputType(target, width, height, fps);
         }
 
         public byte[]? EncodeFrame(byte[] nv12, long timestamp100Ns, long duration100Ns)
@@ -567,19 +649,19 @@ internal sealed class H264ScreenStreamer : IDisposable
             return outputStream.Length > 0 ? outputStream.ToArray() : null;
         }
 
-        private void ConfigureOutputType(int width, int height, int fps)
+        private static void ConfigureOutputType(IMFTransform target, int width, int height, int fps)
         {
             ThrowIfFailed(MFCreateMediaType(out var outputType), "MFCreateMediaType");
             try
             {
                 ThrowIfFailed(outputType.SetGUID(MfMtMajorType, MfMediaTypeVideo), "SetGUID(Major)");
                 ThrowIfFailed(outputType.SetGUID(MfMtSubtype, MfVideoFormatH264), "SetGUID(H264)");
-                ThrowIfFailed(outputType.SetUINT32(MfMtAvgBitrate, 8_000_000), "SetUINT32(Bitrate)");
+                ThrowIfFailed(outputType.SetUINT32(MfMtAvgBitrate, 12_000_000), "SetUINT32(Bitrate)");
                 ThrowIfFailed(outputType.SetUINT32(MfMtInterlaceMode, 2), "SetUINT32(Progressive)");
                 ThrowIfFailed(outputType.SetUINT64(MfMtFrameSize, PackUInt64(width, height)), "SetUINT64(FrameSize)");
                 ThrowIfFailed(outputType.SetUINT64(MfMtFrameRate, PackUInt64(fps, 1)), "SetUINT64(FrameRate)");
                 ThrowIfFailed(outputType.SetUINT32(MfMtMpeg2Profile, 66), "SetUINT32(BaselineProfile)");
-                ThrowIfFailed(transform.SetOutputType(0, outputType, 0), "SetOutputType");
+                ThrowIfFailed(target.SetOutputType(0, outputType, 0), "SetOutputType");
             }
             finally
             {
@@ -587,7 +669,7 @@ internal sealed class H264ScreenStreamer : IDisposable
             }
         }
 
-        private void ConfigureInputType(int width, int height, int fps)
+        private static void ConfigureInputType(IMFTransform target, int width, int height, int fps)
         {
             ThrowIfFailed(MFCreateMediaType(out var inputType), "MFCreateMediaType");
             try
@@ -597,7 +679,7 @@ internal sealed class H264ScreenStreamer : IDisposable
                 ThrowIfFailed(inputType.SetUINT32(MfMtInterlaceMode, 2), "SetUINT32(Progressive)");
                 ThrowIfFailed(inputType.SetUINT64(MfMtFrameSize, PackUInt64(width, height)), "SetUINT64(FrameSize)");
                 ThrowIfFailed(inputType.SetUINT64(MfMtFrameRate, PackUInt64(fps, 1)), "SetUINT64(FrameRate)");
-                ThrowIfFailed(transform.SetInputType(0, inputType, 0), "SetInputType");
+                ThrowIfFailed(target.SetInputType(0, inputType, 0), "SetInputType");
             }
             finally
             {
@@ -648,6 +730,63 @@ internal sealed class H264ScreenStreamer : IDisposable
 
         [DllImport("mfplat.dll")]
         private static extern int MFCreateMemoryBuffer(uint cbMaxLength, out IMFMediaBuffer ppBuffer);
+
+        [DllImport("mfplat.dll")]
+        private static extern int MFTEnumEx(
+            Guid guidCategory,
+            uint flags,
+            IntPtr pInputType,
+            ref MFT_REGISTER_TYPE_INFO pOutputType,
+            out IntPtr pppMFTActivate,
+            out uint pnumMFTActivate);
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct MFT_REGISTER_TYPE_INFO
+        {
+            public Guid guidMajorType;
+            public Guid guidSubtype;
+        }
+
+        [ComImport, Guid("7fee9e9a-4a89-47a6-899c-b6a53a70fb67"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        private interface IMFActivate
+        {
+            void GetItem([In] ref Guid guidKey, IntPtr pValue);
+            void GetItemType([In] ref Guid guidKey, out uint pType);
+            void CompareItem([In] ref Guid guidKey, IntPtr Value, out bool pbResult);
+            void Compare(IntPtr pTheirs, uint MatchType, out bool pbResult);
+            void GetUINT32([In] ref Guid guidKey, out uint punValue);
+            void GetUINT64([In] ref Guid guidKey, out ulong punValue);
+            void GetDouble([In] ref Guid guidKey, out double pfValue);
+            void GetGUID([In] ref Guid guidKey, out Guid pguidValue);
+            void GetStringLength([In] ref Guid guidKey, out uint pcchLength);
+            void GetString([In] ref Guid guidKey, IntPtr pwszValue, uint cchBufSize, out uint pcchLength);
+            void GetAllocatedString([In] ref Guid guidKey, out IntPtr ppwszValue, out uint pcchLength);
+            void GetBlobSize([In] ref Guid guidKey, out uint pcbBlobSize);
+            void GetBlob([In] ref Guid guidKey, IntPtr pBuf, uint cbBufSize, out uint pcbBlobSize);
+            void GetAllocatedBlob([In] ref Guid guidKey, out IntPtr ppBuf, out uint pcbSize);
+            void GetUnknown([In] ref Guid guidKey, [In] ref Guid riid, out IntPtr ppv);
+            void SetItem([In] ref Guid guidKey, IntPtr Value);
+            void DeleteItem([In] ref Guid guidKey);
+            void DeleteAllItems();
+            void SetUINT32([In] ref Guid guidKey, uint unValue);
+            void SetUINT64([In] ref Guid guidKey, ulong unValue);
+            void SetDouble([In] ref Guid guidKey, double fValue);
+            void SetGUID([In] ref Guid guidKey, [In] ref Guid guidValue);
+            void SetString([In] ref Guid guidKey, [MarshalAs(UnmanagedType.LPWStr)] string wszValue);
+            void SetBlob([In] ref Guid guidKey, IntPtr pBuf, uint cbBufSize);
+            void SetUnknown([In] ref Guid guidKey, [MarshalAs(UnmanagedType.IUnknown)] object pUnknown);
+            void LockStore();
+            void UnlockStore();
+            void GetCount(out uint pcItems);
+            void GetItemByIndex(uint unIndex, out Guid pguidKey, IntPtr pValue);
+            void CopyAllItems(IntPtr pDest);
+            [PreserveSig]
+            int ActivateObject([In] ref Guid riid, [MarshalAs(UnmanagedType.IUnknown)] out object ppv);
+            [PreserveSig]
+            int ShutdownObject();
+            [PreserveSig]
+            int DetachObject();
+        }
 
         [StructLayout(LayoutKind.Sequential)]
         private struct MFT_OUTPUT_STREAM_INFO

@@ -175,6 +175,27 @@ public partial class MainWindow : Window
         }
     }
 
+    private int GetSelectedFps() => Fps120Radio?.IsChecked == true ? 120 : 60;
+
+    private void FrameRateRadio_Checked(object sender, RoutedEventArgs e)
+    {
+        if (!IsLoaded)
+        {
+            return;
+        }
+
+        var display = VirtualDisplayLocator.FindVirtualDisplay();
+        if (display is not null)
+        {
+            var targetFps = GetSelectedFps();
+            var updated = VirtualDisplayLocator.TrySetPreferredMode(display.Value, 1920, 1080, targetFps);
+            if (phoneConnection.IsConnected)
+            {
+                PhoneStatus.Text = $"Streaming virtual screen ({updated.Width}×{updated.Height} @ {updated.RefreshRate} fps) over USB.";
+            }
+        }
+    }
+
     private async Task TryStartStreamingIfDisplayActiveAsync()
     {
         var display = VirtualDisplayLocator.FindVirtualDisplay();
@@ -184,8 +205,9 @@ public partial class MainWindow : Window
             return;
         }
 
-        var activeDisplay = VirtualDisplayLocator.TrySetPreferredMode(display.Value, 1920, 1080, 120);
-        if (activeDisplay.RefreshRate < 120)
+        var targetFps = GetSelectedFps();
+        var activeDisplay = VirtualDisplayLocator.TrySetPreferredMode(display.Value, 1920, 1080, targetFps);
+        if (targetFps > 60 && activeDisplay.RefreshRate < targetFps)
         {
             activeDisplay = VirtualDisplayLocator.TrySetPreferredMode(activeDisplay, 1920, 1080, 60);
         }

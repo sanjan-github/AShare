@@ -32,6 +32,16 @@
                  FontWeight="SemiBold" Foreground="#123C3A"/>
       <TextBlock x:Name="PhoneStatus" Text="Open AShare on your phone, then connect it by USB."
                  Margin="0,8,0,12" FontSize="14" Foreground="#465B5A" TextWrapping="Wrap"/>
+      <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
+        <TextBlock Text="Frame rate:" VerticalAlignment="Center" Margin="0,0,12,0"
+                   FontSize="14" Foreground="#123C3A"/>
+        <RadioButton x:Name="Fps60Radio" Content="60 fps (save battery)" GroupName="FrameRate"
+                     IsChecked="True" Checked="FrameRateRadio_Checked"
+                     VerticalAlignment="Center" Margin="0,0,14,0" Foreground="#123C3A"/>
+        <RadioButton x:Name="Fps120Radio" Content="120 fps (smooth)" GroupName="FrameRate"
+                     Checked="FrameRateRadio_Checked"
+                     VerticalAlignment="Center" Foreground="#123C3A"/>
+      </StackPanel>
       <StackPanel Orientation="Horizontal">
         <Button x:Name="ConnectPhoneButton" Content="Connect phone" Click="ConnectPhoneButton_Click"
                 MinWidth="150" Padding="14,10" Margin="0,0,12,0"/>
