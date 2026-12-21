@@ -14,13 +14,17 @@
                  Margin="0,0,0,12" FontSize="13" Foreground="#465B5A" TextWrapping="Wrap"/>
       <Button x:Name="InstallDriverButton" Content="Set up display driver" Click="InstallDriverButton_Click"
               Width="190" HorizontalAlignment="Left" Padding="14,10" Margin="0,0,0,16" IsEnabled="False"/>
+      <Button x:Name="AdministratorButton" Content="Restart AShare as administrator" Click="AdministratorButton_Click"
+              Width="230" HorizontalAlignment="Left" Padding="14,10" Margin="0,0,0,16" Visibility="Collapsed"/>
+      <ProgressBar x:Name="DriverProgress" Height="8" Margin="0,-8,0,16" Minimum="0" Maximum="100"
+                   Visibility="Collapsed" IsIndeterminate="True"/>
       <StackPanel Orientation="Horizontal">
         <Button x:Name="AddDisplayButton" Content="Turn screen on" Click="AddDisplayButton_Click"
                 MinWidth="150" Padding="14,10" Margin="0,0,12,0" IsEnabled="False"/>
         <Button x:Name="RemoveDisplayButton" Content="Turn screen off" Click="RemoveDisplayButton_Click"
                 MinWidth="150" Padding="14,10" IsEnabled="False"/>
       </StackPanel>
-      <TextBlock Text="Connect your phone by USB after the virtual screen appears."
+      <TextBlock Text="USB phone streaming is not available yet. The Android app is still a starter screen."
                  Margin="0,24,0,0" FontSize="14" Foreground="#465B5A" TextWrapping="Wrap"/>
     </StackPanel>
   </Grid>

@@ -1,9 +1,13 @@
 param(
     [Parameter(Mandatory = $true)]
-    [string]$InfPath
+    [string]$InfPath,
+    [Parameter(Mandatory = $true)]
+    [string]$LogPath
 )
 
 $ErrorActionPreference = 'Stop'
+Start-Transcript -Path $LogPath -Force | Out-Null
+try {
 
 $catalogPath = Join-Path (Split-Path -Parent $InfPath) 'mttvdd.cat'
 if (-not (Test-Path -LiteralPath $catalogPath)) {
@@ -75,7 +79,7 @@ public static class AShareDeviceSetup
         if (set == new IntPtr(-1))
             throw new InvalidOperationException("Could not create a Windows device list: " + Marshal.GetLastWin32Error());
 
-        var data = new DeviceInfoData { Size = Marshal.SizeOf<DeviceInfoData>() };
+        var data = new DeviceInfoData { Size = Marshal.SizeOf(typeof(DeviceInfoData)) };
         bool registered = false;
         try
         {
@@ -90,7 +94,8 @@ public static class AShareDeviceSetup
                 throw new InvalidOperationException("Could not register the virtual display: " + Marshal.GetLastWin32Error());
             registered = true;
 
-            if (!DiInstallDevice(IntPtr.Zero, set, ref data, IntPtr.Zero, 0, out _))
+            bool rebootRequired;
+            if (!DiInstallDevice(IntPtr.Zero, set, ref data, IntPtr.Zero, 0, out rebootRequired))
                 throw new InvalidOperationException("Windows could not install the signed display driver: " + Marshal.GetLastWin32Error());
             registered = false;
         }
@@ -106,18 +111,25 @@ public static class AShareDeviceSetup
 
 Add-Type -TypeDefinition $setupApi
 $pnputil = "$env:WINDIR\System32\pnputil.exe"
+$existingDevices = & $pnputil /enum-devices /deviceid 'Root\MttVDD' 2>&1 | Out-String
+if ($LASTEXITCODE -ne 0) {
+    throw "Windows could not check for an existing display device. PnPUtil exit code: $LASTEXITCODE"
+}
+if ($existingDevices -match '(?im)^\s*Instance ID:\s*ROOT\\DISPLAY\\') {
+    exit 0
+}
+
 & $pnputil /add-driver $InfPath
 if ($LASTEXITCODE -ne 0) {
     throw "Windows could not stage the display driver. PnPUtil exit code: $LASTEXITCODE"
 }
 
-$displayDevices = & $pnputil /enum-devices /class Display 2>&1 | Out-String
-if ($displayDevices -match '(?i)ROOT\\MTTVDD') {
-    & $pnputil /add-driver $InfPath /install
-    if ($LASTEXITCODE -ne 0) {
-        throw "Windows could not repair the existing display driver. PnPUtil exit code: $LASTEXITCODE"
-    }
-    exit 0
-}
-
 [AShareDeviceSetup]::Install()
+}
+catch {
+    $_ | Out-String | Add-Content -LiteralPath $LogPath
+    throw
+}
+finally {
+    Stop-Transcript | Out-Null
+}
