@@ -63,10 +63,16 @@
 - [x] Add the **Control your phone** card, `Alt` mouse-release tip, and collapsible **Wireless debugging** UI (with public Wi-Fi warning) to `MainWindow`, plus `THIRD_PARTY_NOTICES.md` attribution.
 - [x] Confirm Control Phone mode (Mirror + Control, Mouse & Keyboard only, `Alt` mouse release, Stop cleanup, and USB / Wireless debugging) on the owner's phone. Owner confirmed it works very well.
 
-## Blockers
+## Phase 7 — UI Design Polish, Installer & Signed APK (v1.0)
 
-- Phase 8 (**Control Phone mode** via `scrcpy` v5.1 UHID) is confirmed working.
-- Next: Phase 7 (Impeccable UI design polish with 60:30:10 palette, Golden Ratio spacing/typography, Light/Dark/System/AMOLED themes, Windows installer, signed APK, and docs). Future phases: Phase 9 (Music share) and Phase 10 (Clipboard sync & file drag-and-drop).
+- [x] Apply 60:30:10 color system (`Light`, `Dark`, `AMOLED black`, and `Follow system`) and Golden Ratio proportions/typography to Windows (`App.xaml`, `MainWindow.xaml`, `MainWindow.xaml.cs`) with JSON settings persistence (`%LocalAppData%\AShare\settings.json`), top segmented mode switcher, sticky `SessionBar`, and dismissible `FirstLaunchGuideCard`.
+- [x] Apply 60:30:10 Material 3 themes (`SYSTEM`, `LIGHT`, `DARK`, `AMOLED`), Golden Ratio typography & spacing, `safeDrawingPadding()`, system bar contrast sync, `SharedPreferences` persistence, dismissible Quick Guide card, and sibling in-stream controls pill to Android (`Color.kt`, `Type.kt`, `Theme.kt`, `MainActivity.kt`).
+- [x] Add Windows release publishing & installer pipeline (`windows/installer/AShareSetup.iss`, `windows/installer/Build-AShareInstaller.ps1`, `CopyServiceOnPublish` in `AShare.Windows.csproj`) producing `dist\publish\`, portable ZIP, and `dist\SHA256SUMS.txt`.
+- [x] Add `android/app/proguard-rules.pro`, env-var release signing config in `android/app/build.gradle.kts`, and build `assembleRelease` + `assembleDebug`.
+- [x] Write `docs/SETUP.md` and update `README.md` for v1.0 release.
+
+## Next / Future Milestones
+
+- **Phase 9:** Music Share (bidirectional/high-quality music playback routing).
+- **Phase 10:** Link-to-Windows style Clipboard Sync & Drag-and-Drop File Sharing.
 - This workspace has a local .NET 10 SDK in `.dotnet/`; it is ignored by Git.
-
-Ready for next phase planning.

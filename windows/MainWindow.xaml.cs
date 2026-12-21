@@ -2,14 +2,104 @@ using System.ComponentModel;
 using System.IO;
 using System.Net.Http;
 using System.Net.Sockets;
+using System.Runtime.InteropServices;
 using System.Security.Principal;
+using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Interop;
+using System.Windows.Media;
+using Microsoft.Win32;
 
 namespace AShare.Windows;
 
 public partial class MainWindow : Window
 {
+    private const string ModeSecondScreen = "second_screen";
+    private const string ModeControlPhone = "control_phone";
+    private const string ThemeSystem = "system";
+    private const string ThemeLight = "light";
+    private const string ThemeDark = "dark";
+    private const string ThemeAmoled = "amoled";
+
+    private static readonly string SettingsDirectory =
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AShare");
+    private static readonly string SettingsFilePath = Path.Combine(SettingsDirectory, "settings.json");
+
+    private sealed class AppSettings
+    {
+        public string Theme { get; set; } = ThemeSystem;
+        public string DefaultMode { get; set; } = ModeSecondScreen;
+        public bool RememberLastMode { get; set; } = true;
+        public int PreferredFps { get; set; } = 60;
+        public byte PreferredAudioRoute { get; set; } = 0;
+        public bool OnboardingDismissed { get; set; }
+    }
+
+    private sealed record ThemePalette(
+        string Canvas,
+        string Surface,
+        string SurfaceSecondary,
+        string Border,
+        string Accent,
+        string AccentHover,
+        string OnAccent,
+        string TextPrimary,
+        string TextMuted,
+        string WarningBg,
+        string WarningBorder,
+        string WarningText,
+        string Error,
+        bool IsDark);
+
+    private static readonly ThemePalette LightPalette = new(
+        Canvas: "#F4F7F7",
+        Surface: "#FFFFFF",
+        SurfaceSecondary: "#EAF1F0",
+        Border: "#D3E0DF",
+        Accent: "#0D7A75",
+        AccentHover: "#0A6460",
+        OnAccent: "#FFFFFF",
+        TextPrimary: "#0F2D2C",
+        TextMuted: "#4A6261",
+        WarningBg: "#FFF8E7",
+        WarningBorder: "#E6C97A",
+        WarningText: "#6E4B00",
+        Error: "#B3261E",
+        IsDark: false);
+
+    private static readonly ThemePalette DarkPalette = new(
+        Canvas: "#111616",
+        Surface: "#1A2121",
+        SurfaceSecondary: "#232C2C",
+        Border: "#2E3A3A",
+        Accent: "#3FD0C7",
+        AccentHover: "#5EE0D8",
+        OnAccent: "#052A28",
+        TextPrimary: "#E9F0F0",
+        TextMuted: "#9BB0AF",
+        WarningBg: "#2A2210",
+        WarningBorder: "#6E5823",
+        WarningText: "#F2CE7A",
+        Error: "#F2B8B5",
+        IsDark: true);
+
+    private static readonly ThemePalette AmoledPalette = new(
+        Canvas: "#000000",
+        Surface: "#0B0E0E",
+        SurfaceSecondary: "#141919",
+        Border: "#222929",
+        Accent: "#3FD0C7",
+        AccentHover: "#5EE0D8",
+        OnAccent: "#052A28",
+        TextPrimary: "#E9F0F0",
+        TextMuted: "#9BB0AF",
+        WarningBg: "#221C0D",
+        WarningBorder: "#59471D",
+        WarningText: "#F2CE7A",
+        Error: "#F2B8B5",
+        IsDark: true);
+
     private readonly VirtualDisplayDriverClient driver = new();
     private readonly VirtualDisplayDriverInstaller driverInstaller = new();
     private readonly AShareServiceClient serviceClient = new();
@@ -18,13 +108,20 @@ public partial class MainWindow : Window
     private readonly ScrcpyInstaller scrcpyInstaller = new();
     private readonly ScrcpyController scrcpyController = new();
     private IReadOnlyList<AdbDevice> knownControlDevices = Array.Empty<AdbDevice>();
+    private AppSettings settings = new();
+    private string currentMode = ModeSecondScreen;
+    private bool isApplyingSettingsUi;
     private bool closeAfterCleanup;
     private bool serviceReady;
 
     public MainWindow()
     {
+        settings = LoadSettings();
         InitializeComponent();
+        ApplyUiFromSettings();
+
         Loaded += MainWindow_Loaded;
+        SystemEvents.UserPreferenceChanged += SystemEvents_UserPreferenceChanged;
 
         phoneConnection.StatusChanged += status => Dispatcher.BeginInvoke(() =>
         {
@@ -32,6 +129,7 @@ public partial class MainWindow : Window
             MainStatus.Text = "Ready — scan the QR code or connect a USB cable.";
             ConnectPhoneButton.IsEnabled = true;
             DisconnectPhoneButton.IsEnabled = false;
+            UpdateSessionBar();
         });
 
         wifiHost.ClientConnected += () => Dispatcher.BeginInvoke(async () =>
@@ -44,6 +142,10 @@ public partial class MainWindow : Window
             {
                 WifiStatus.Text = $"Could not start Wi-Fi streaming: {exception.Message}";
             }
+            finally
+            {
+                UpdateSessionBar();
+            }
         });
 
         wifiHost.StatusChanged += status => Dispatcher.BeginInvoke(() =>
@@ -53,10 +155,19 @@ public partial class MainWindow : Window
             {
                 MainStatus.Text = "Ready — scan the QR code or connect a USB cable.";
             }
+            UpdateSessionBar();
         });
 
-        phoneConnection.AudioRouteChanged += mode => Dispatcher.BeginInvoke(() => SyncAudioRouteRadio(mode));
-        wifiHost.AudioRouteChanged += mode => Dispatcher.BeginInvoke(() => SyncAudioRouteRadio(mode));
+        phoneConnection.AudioRouteChanged += mode => Dispatcher.BeginInvoke(() =>
+        {
+            SyncAudioRouteRadio(mode);
+            UpdateSessionBar();
+        });
+        wifiHost.AudioRouteChanged += mode => Dispatcher.BeginInvoke(() =>
+        {
+            SyncAudioRouteRadio(mode);
+            UpdateSessionBar();
+        });
         scrcpyController.SessionEnded += error => Dispatcher.BeginInvoke(() =>
         {
             SetControlUiRunning(false);
@@ -73,13 +184,325 @@ public partial class MainWindow : Window
                     MainStatus.Text = "Ready — scan the QR code or connect a USB cable.";
                 }
             }
+            UpdateSessionBar();
         });
         Closing += MainWindow_Closing;
     }
 
+    protected override void OnSourceInitialized(EventArgs e)
+    {
+        base.OnSourceInitialized(e);
+        ApplyTheme(settings.Theme);
+    }
+
     private async void MainWindow_Loaded(object sender, RoutedEventArgs e)
     {
+        ApplyTheme(settings.Theme);
         await RefreshSystemReadinessAsync();
+    }
+
+    private void SystemEvents_UserPreferenceChanged(object sender, UserPreferenceChangedEventArgs e)
+    {
+        if (string.Equals(settings.Theme, ThemeSystem, StringComparison.OrdinalIgnoreCase))
+        {
+            _ = Dispatcher.BeginInvoke(() => ApplyTheme(ThemeSystem));
+        }
+    }
+
+    private void ApplyUiFromSettings()
+    {
+        isApplyingSettingsUi = true;
+        try
+        {
+            foreach (ComboBoxItem item in ThemeCombo.Items)
+            {
+                if (string.Equals(item.Tag as string, settings.Theme, StringComparison.OrdinalIgnoreCase))
+                {
+                    ThemeCombo.SelectedItem = item;
+                    break;
+                }
+            }
+            ThemeCombo.SelectedIndex = ThemeCombo.SelectedIndex < 0 ? 0 : ThemeCombo.SelectedIndex;
+
+            if (settings.PreferredFps == 120)
+            {
+                Fps120Radio.IsChecked = true;
+            }
+            else
+            {
+                Fps60Radio.IsChecked = true;
+            }
+
+            SyncAudioRouteRadio(settings.PreferredAudioRoute);
+            RememberChoiceCheckBox.IsChecked = settings.RememberLastMode;
+            FirstLaunchGuideCard.Visibility = settings.OnboardingDismissed ? Visibility.Collapsed : Visibility.Visible;
+
+            var initialMode = settings.RememberLastMode && settings.DefaultMode == ModeControlPhone
+                ? ModeControlPhone
+                : ModeSecondScreen;
+            SwitchMode(initialMode, savePreference: false);
+            ApplyTheme(settings.Theme);
+            UpdateSessionBar();
+        }
+        finally
+        {
+            isApplyingSettingsUi = false;
+        }
+    }
+
+    private void SwitchMode(string mode, bool savePreference = true)
+    {
+        currentMode = mode == ModeControlPhone ? ModeControlPhone : ModeSecondScreen;
+        var isControl = currentMode == ModeControlPhone;
+
+        SecondScreenPanel.Visibility = isControl ? Visibility.Collapsed : Visibility.Visible;
+        ControlPhonePanel.Visibility = isControl ? Visibility.Visible : Visibility.Collapsed;
+
+        ModeSecondScreenButton.Style = (Style)FindResource(isControl ? "SecondarySurfaceButton" : "PrimaryAccentButton");
+        ModeControlPhoneButton.Style = (Style)FindResource(isControl ? "PrimaryAccentButton" : "SecondarySurfaceButton");
+
+        if (savePreference && settings.RememberLastMode && !isApplyingSettingsUi)
+        {
+            settings.DefaultMode = currentMode;
+            SaveSettings();
+        }
+
+        UpdateSessionBar();
+    }
+
+    private void UpdateSessionBar()
+    {
+        var screenConnected = phoneConnection.IsConnected || wifiHost.IsConnected;
+        var controlRunning = scrcpyController.IsRunning;
+        if (!screenConnected && !controlRunning)
+        {
+            SessionBar.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        SessionBar.Visibility = Visibility.Visible;
+        var parts = new List<string>();
+        if (phoneConnection.IsConnected)
+        {
+            parts.Add("USB Second Screen active");
+        }
+        if (wifiHost.IsConnected)
+        {
+            parts.Add("Wi-Fi Second Screen active");
+        }
+        if (controlRunning)
+        {
+            parts.Add("Phone Control active");
+        }
+        SessionBarStatus.Text = string.Join("  •  ", parts);
+
+        SessionSwitchModeButton.Content = currentMode == ModeSecondScreen
+            ? "Go to Control Phone"
+            : "Go to Second Screen";
+        SessionSwitchAudioButton.Visibility = screenConnected ? Visibility.Visible : Visibility.Collapsed;
+        SessionSwitchAudioButton.Content = GetSelectedAudioMode() == 1
+            ? "Audio: Laptop only"
+            : "Audio: Phone + Laptop";
+        SessionDisconnectButton.Content = screenConnected && controlRunning
+            ? "Disconnect all"
+            : controlRunning ? "Stop control" : "Disconnect";
+    }
+
+    private void ApplyTheme(string themeMode)
+    {
+        var resolved = themeMode switch
+        {
+            ThemeLight => LightPalette,
+            ThemeDark => DarkPalette,
+            ThemeAmoled => AmoledPalette,
+            _ => IsWindowsDarkTheme() ? DarkPalette : LightPalette
+        };
+
+        var resources = Application.Current.Resources;
+        SetBrush(resources, "CanvasBrush", resolved.Canvas);
+        SetBrush(resources, "SurfaceBrush", resolved.Surface);
+        SetBrush(resources, "SurfaceSecondaryBrush", resolved.SurfaceSecondary);
+        SetBrush(resources, "BorderBrush", resolved.Border);
+        SetBrush(resources, "AccentBrush", resolved.Accent);
+        SetBrush(resources, "AccentHoverBrush", resolved.AccentHover);
+        SetBrush(resources, "OnAccentBrush", resolved.OnAccent);
+        SetBrush(resources, "TextPrimaryBrush", resolved.TextPrimary);
+        SetBrush(resources, "TextMutedBrush", resolved.TextMuted);
+        SetBrush(resources, "WarningBgBrush", resolved.WarningBg);
+        SetBrush(resources, "WarningBorderBrush", resolved.WarningBorder);
+        SetBrush(resources, "WarningTextBrush", resolved.WarningText);
+        SetBrush(resources, "ErrorBrush", resolved.Error);
+
+        ApplyTitleBarTheme(resolved.IsDark);
+    }
+
+    private static void SetBrush(ResourceDictionary resources, string key, string hex)
+    {
+        var color = (Color)ColorConverter.ConvertFromString(hex);
+        resources[key] = new SolidColorBrush(color);
+    }
+
+    private static bool IsWindowsDarkTheme()
+    {
+        try
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(
+                @"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
+            var value = key?.GetValue("AppsUseLightTheme");
+            if (value is int intValue)
+            {
+                return intValue == 0;
+            }
+        }
+        catch (Exception)
+        {
+            // Fall back to light theme when registry personalization key is unavailable.
+        }
+        return false;
+    }
+
+    private void ApplyTitleBarTheme(bool dark)
+    {
+        var hwnd = new WindowInteropHelper(this).Handle;
+        if (hwnd == IntPtr.Zero)
+        {
+            return;
+        }
+
+        const int DwmwaUseImmersiveDarkMode = 20;
+        var enabled = dark ? 1 : 0;
+        _ = DwmSetWindowAttribute(hwnd, DwmwaUseImmersiveDarkMode, ref enabled, sizeof(int));
+    }
+
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
+
+    private static AppSettings LoadSettings()
+    {
+        try
+        {
+            if (File.Exists(SettingsFilePath))
+            {
+                var json = File.ReadAllText(SettingsFilePath);
+                var parsed = JsonSerializer.Deserialize<AppSettings>(json);
+                if (parsed is not null)
+                {
+                    return parsed;
+                }
+            }
+        }
+        catch (Exception)
+        {
+            // Ignore unreadable or malformed settings and use defaults.
+        }
+        return new AppSettings();
+    }
+
+    private void SaveSettings()
+    {
+        try
+        {
+            Directory.CreateDirectory(SettingsDirectory);
+            var json = JsonSerializer.Serialize(settings, new JsonSerializerOptions { WriteIndented = true });
+            File.WriteAllText(SettingsFilePath, json);
+        }
+        catch (Exception)
+        {
+            // Ignore non-fatal local settings write failures.
+        }
+    }
+
+    private void DismissGuideButton_Click(object sender, RoutedEventArgs e)
+    {
+        FirstLaunchGuideCard.Visibility = Visibility.Collapsed;
+        settings.OnboardingDismissed = true;
+        SaveSettings();
+    }
+
+    private void ModeSecondScreenButton_Click(object sender, RoutedEventArgs e)
+    {
+        SwitchMode(ModeSecondScreen);
+    }
+
+    private void ModeControlPhoneButton_Click(object sender, RoutedEventArgs e)
+    {
+        SwitchMode(ModeControlPhone);
+    }
+
+    private void ThemeCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (isApplyingSettingsUi || ThemeCombo.SelectedItem is not ComboBoxItem item || item.Tag is not string mode)
+        {
+            return;
+        }
+
+        settings.Theme = mode;
+        ApplyTheme(mode);
+        SaveSettings();
+    }
+
+    private void RememberChoiceCheckBox_Changed(object sender, RoutedEventArgs e)
+    {
+        if (isApplyingSettingsUi)
+        {
+            return;
+        }
+
+        settings.RememberLastMode = RememberChoiceCheckBox.IsChecked == true;
+        if (settings.RememberLastMode)
+        {
+            settings.DefaultMode = currentMode;
+        }
+        SaveSettings();
+    }
+
+    private void SessionSwitchModeButton_Click(object sender, RoutedEventArgs e)
+    {
+        SwitchMode(currentMode == ModeSecondScreen ? ModeControlPhone : ModeSecondScreen);
+    }
+
+    private void SessionSwitchAudioButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (GetSelectedAudioMode() == 0)
+        {
+            AudioLaptopRadio.IsChecked = true;
+        }
+        else
+        {
+            AudioPhoneRadio.IsChecked = true;
+        }
+    }
+
+    private async void SessionDisconnectButton_Click(object sender, RoutedEventArgs e)
+    {
+        SessionDisconnectButton.IsEnabled = false;
+        try
+        {
+            if (phoneConnection.IsConnected)
+            {
+                await phoneConnection.DisconnectAsync();
+                PhoneStatus.Text = "USB phone disconnected.";
+                ConnectPhoneButton.IsEnabled = true;
+                DisconnectPhoneButton.IsEnabled = false;
+            }
+            if (wifiHost.IsConnected)
+            {
+                await wifiHost.StopStreamingAsync();
+                WifiStatus.Text = "Wi-Fi session disconnected. Scan the QR code or enter the pairing code.";
+            }
+            if (scrcpyController.IsRunning)
+            {
+                await scrcpyController.StopAsync();
+                SetControlUiRunning(false);
+                ControlStatus.Text = "Phone control stopped.";
+            }
+            MainStatus.Text = "Ready — scan the QR code or connect a USB cable.";
+        }
+        finally
+        {
+            SessionDisconnectButton.IsEnabled = true;
+            UpdateSessionBar();
+        }
     }
 
     private async Task RefreshSystemReadinessAsync()
@@ -196,6 +619,7 @@ public partial class MainWindow : Window
         finally
         {
             ConnectPhoneButton.IsEnabled = !connected;
+            UpdateSessionBar();
         }
     }
 
@@ -206,6 +630,7 @@ public partial class MainWindow : Window
         PhoneStatus.Text = "USB phone disconnected.";
         MainStatus.Text = "Ready — scan the QR code or connect a USB cable.";
         ConnectPhoneButton.IsEnabled = true;
+        UpdateSessionBar();
     }
 
     private void SetControlUiRunning(bool running)
@@ -336,6 +761,7 @@ public partial class MainWindow : Window
                 ? "Controlling phone (Mouse & Keyboard only) — click inside the control window to type/move, press Alt to release your mouse."
                 : "Mirroring & controlling phone — press Alt to release your mouse back to Windows.";
             MainStatus.Text = ControlStatus.Text;
+            UpdateSessionBar();
         }
         catch (Exception exception) when (exception is IOException or InvalidDataException or PlatformNotSupportedException or
                                              UnauthorizedAccessException or HttpRequestException or TaskCanceledException or
@@ -343,6 +769,7 @@ public partial class MainWindow : Window
         {
             SetControlUiRunning(false);
             ControlStatus.Text = exception.Message;
+            UpdateSessionBar();
         }
     }
 
@@ -356,6 +783,7 @@ public partial class MainWindow : Window
         {
             MainStatus.Text = "Ready — scan the QR code or connect a USB cable.";
         }
+        UpdateSessionBar();
     }
 
     private async void PairWirelessButton_Click(object sender, RoutedEventArgs e)
@@ -424,6 +852,7 @@ public partial class MainWindow : Window
         finally
         {
             TurnScreenOffButton.IsEnabled = true;
+            UpdateSessionBar();
         }
     }
 
@@ -470,27 +899,33 @@ public partial class MainWindow : Window
 
     private async void AudioRouteRadio_Checked(object sender, RoutedEventArgs e)
     {
-        if (!IsLoaded)
+        if (!IsLoaded || isApplyingSettingsUi)
         {
             return;
         }
 
         var mode = GetSelectedAudioMode();
+        settings.PreferredAudioRoute = mode;
+        SaveSettings();
+        UpdateSessionBar();
         await phoneConnection.SetAudioRouteModeAsync(mode);
         await wifiHost.SetAudioRouteModeAsync(mode);
     }
 
     private void FrameRateRadio_Checked(object sender, RoutedEventArgs e)
     {
-        if (!IsLoaded)
+        if (!IsLoaded || isApplyingSettingsUi)
         {
             return;
         }
 
+        var targetFps = GetSelectedFps();
+        settings.PreferredFps = targetFps;
+        SaveSettings();
+
         var display = VirtualDisplayLocator.FindVirtualDisplay();
         if (display is not null)
         {
-            var targetFps = GetSelectedFps();
             var updated = VirtualDisplayLocator.TrySetPreferredMode(display.Value, 1920, 1080, targetFps);
             if (phoneConnection.IsConnected)
             {
@@ -587,11 +1022,13 @@ public partial class MainWindow : Window
             {
                 PhoneStatus.Text = $"Streaming stopped: {errorMessage}";
                 MainStatus.Text = $"Streaming stopped: {errorMessage}";
+                UpdateSessionBar();
             }),
             updated => Dispatcher.BeginInvoke(() =>
                 PhoneStatus.Text = $"Streaming {updated.Width}×{updated.Height} @ {updated.RefreshRate} fps over USB."));
         PhoneStatus.Text = $"Streaming {activeDisplay.Width}×{activeDisplay.Height} @ {activeDisplay.RefreshRate} fps over USB.";
         MainStatus.Text = "Connected over USB — drag any window across the right edge onto your phone.";
+        UpdateSessionBar();
     }
 
     private async Task TryStartWifiStreamingIfDisplayActiveAsync()
@@ -617,11 +1054,13 @@ public partial class MainWindow : Window
             {
                 WifiStatus.Text = $"Wi-Fi streaming stopped: {errorMessage}";
                 MainStatus.Text = $"Wi-Fi streaming stopped: {errorMessage}";
+                UpdateSessionBar();
             }),
             updated => Dispatcher.BeginInvoke(() =>
                 WifiStatus.Text = $"Streaming {updated.Width}×{updated.Height} @ {updated.RefreshRate} fps over Wi-Fi."));
         WifiStatus.Text = $"Streaming {activeDisplay.Width}×{activeDisplay.Height} @ {activeDisplay.RefreshRate} fps over Wi-Fi.";
         MainStatus.Text = "Connected over Wi-Fi — drag any window across the right edge onto your phone.";
+        UpdateSessionBar();
     }
 
     private async void MainWindow_Closing(object? sender, CancelEventArgs e)
@@ -632,6 +1071,7 @@ public partial class MainWindow : Window
         }
 
         e.Cancel = true;
+        SystemEvents.UserPreferenceChanged -= SystemEvents_UserPreferenceChanged;
         var wasStreaming = phoneConnection.IsConnected || wifiHost.IsConnected;
         await scrcpyController.StopAsync();
         await phoneConnection.DisconnectAsync();

@@ -16,3 +16,10 @@ windows/service/obj/
 .vs/
 *.user
 *.suo
+
+# Release builds and Android signing secrets (Phase 7)
+dist/
+windows/installer/dist/
+*.jks
+*.keystore
+keystore.properties

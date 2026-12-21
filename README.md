@@ -1,45 +1,52 @@
 # AShare
 
-AShare aims to make an Android phone a second screen for a Windows PC. The first release will focus on a local USB connection.
+AShare turns an Android phone into a **Second Screen** for Windows (over USB or Wi-Fi QR) with touch input, 60/120 fps virtual display support, synchronized audio routing (**Phone + Laptop** / **Laptop only**), and **Control Phone** mode (`scrcpy` UHID mouse & keyboard over USB or Wireless debugging).
 
-The project has a Windows virtual display control and an early USB connection handshake. Video streaming is not implemented yet, so the phone cannot show the Windows screen yet.
+See [PRODUCT.md](PRODUCT.md), [DESIGN.md](DESIGN.md), and [docs/SETUP.md](docs/SETUP.md) for product architecture, design system tokens, and full setup instructions.
 
 ## Project folders
 
-- `android/` — Android app (Kotlin and Jetpack Compose)
-- `windows/` — Windows app (C# and WPF)
-- `protocol/` — connection message format
-- `docs/` — setup, progress, and troubleshooting
+- `android/` — Android app (Kotlin, Jetpack Compose, `MediaCodec`, `AudioTrack`, ZXing QR scanner)
+- `windows/` — Windows app (C# / WPF), `windows/service/` (`AShareService`), and `windows/installer/` (publish & Inno Setup scripts)
+- `protocol/` — USB & Wi-Fi TLS binary frame protocol and QR payload specification
+- `docs/` — [Setup & user guide](docs/SETUP.md), [progress tracker](docs/PROGRESS.md)
+
+## Features (v1.0)
+
+- **Second Screen (USB & Wi-Fi):** Zero-admin daily launches via `AShareService`, automatic `SetDisplayConfig` extend/internal cleanup, H.264 1080p @ 60/120 fps hardware-preferred encoding, touch-to-mouse injection, and WASAPI loopback audio streaming.
+- **Control Phone (`scrcpy` UHID):** Mirror + Control or Mouse & Keyboard only over USB or Android 11+ Wireless debugging, with `Alt` cursor release.
+- **Consistent UI & Themes:** 60:30:10 teal/neutral palette, Golden Ratio proportions, **Follow system / Light / Dark / AMOLED black** themes, dismissible first-launch quick guide, and sticky active-session controls on both Windows and Android.
 
 ## Build and run
 
 ### Android
 
-Install Android Studio or the Android command-line tools, Android SDK Platform 36, and Java 25. The Compose BOM stays pinned to the version that builds with API 36. From the `android` folder, run:
+Install Android Studio or the Android command-line tools, Android SDK Platform 36, and Java 25. From `android/`:
 
 ```powershell
 .\gradlew.bat assembleDebug
 ```
 
-The debug APK is created at `android/app/build/outputs/apk/debug/app-debug.apk`. Connect an Android phone with USB debugging enabled, or start an Android emulator, then run `android run --apks=android/app/build/outputs/apk/debug/app-debug.apk` from the repository root.
+For a release APK (set `ASHARE_KEYSTORE_PATH`, `ASHARE_KEYSTORE_PASSWORD`, `ASHARE_KEY_ALIAS`, `ASHARE_KEY_PASSWORD` first for signing):
+
+```powershell
+.\gradlew.bat assembleRelease
+```
 
 ### Windows
 
-Install the .NET 10 SDK. From the repository root, build with:
+Install the .NET 10 SDK. From the repository root:
 
 ```powershell
 dotnet build .\windows\AShare.Windows.csproj
-```
-
-Run the app with:
-
-```powershell
 dotnet run --project .\windows\AShare.Windows.csproj
 ```
 
-AShare includes the Android Debug Bridge files it needs for USB detection and connection forwarding. On the phone, enable USB debugging, connect by USB, unlock the phone, and approve this PC when Android asks. Keep the AShare phone app open while connecting.
+To build the release `dist\publish\` folder, portable ZIP, checksums, and (if Inno Setup 6 is installed) `AShare-Setup-1.0.0.exe`:
 
-The Windows app has built. The Phase 3a Android source needs a fresh APK build before it can be installed and checked on a phone.
+```powershell
+powershell -ExecutionPolicy Bypass -File .\windows\installer\Build-AShareInstaller.ps1
+```
 
 ## License
 
