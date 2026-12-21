@@ -111,16 +111,17 @@ public partial class MainWindow : Window
 
     private async Task RefreshDriverStatusAsync(string? statusMessage = null)
     {
-        bool installed;
+        int installedDeviceCount;
         try
         {
-            installed = await driverInstaller.IsInstalledAsync();
+            installedDeviceCount = await driverInstaller.GetInstalledDeviceCountAsync();
         }
         catch (Exception exception) when (exception is IOException or InvalidOperationException or Win32Exception)
         {
             DriverStatus.Text = $"Windows could not check driver status: {exception.Message}";
             InstallDriverButton.IsEnabled = false;
             InstallDriverButton.Visibility = Visibility.Collapsed;
+            DriverHelp.Visibility = Visibility.Collapsed;
             AddDisplayButton.IsEnabled = false;
             RemoveDisplayButton.IsEnabled = false;
             AdministratorButton.Visibility = IsAdministrator() ? Visibility.Collapsed : Visibility.Visible;
@@ -136,6 +137,7 @@ public partial class MainWindow : Window
                 DriverStatus.Text = statusMessage ?? "Driver is ready. Add one virtual screen when you need it.";
                 InstallDriverButton.IsEnabled = false;
                 InstallDriverButton.Visibility = Visibility.Collapsed;
+                DriverHelp.Visibility = Visibility.Collapsed;
                 AdministratorButton.Visibility = Visibility.Collapsed;
                 RetryDriverButton.Visibility = Visibility.Collapsed;
                 AddDisplayButton.IsEnabled = true;
@@ -149,12 +151,16 @@ public partial class MainWindow : Window
             connectionError = exception.Message;
         }
 
-        if (installed)
+        if (installedDeviceCount > 0)
         {
+            var deviceNote = installedDeviceCount > 1
+                ? $" Windows has {installedDeviceCount} virtual driver devices; duplicate devices may interfere with pipe control."
+                : string.Empty;
             DriverStatus.Text = IsAdministrator()
-                ? $"Driver is installed, but its control pipe is not responding: {connectionError}"
+                ? $"Driver is installed, but its control pipe is not responding: {connectionError}{deviceNote}"
                 : "Driver is installed. Restart AShare as administrator to enable screen controls.";
             InstallDriverButton.Visibility = Visibility.Collapsed;
+            DriverHelp.Visibility = Visibility.Collapsed;
             AddDisplayButton.IsEnabled = false;
             RemoveDisplayButton.IsEnabled = false;
             AdministratorButton.Visibility = IsAdministrator() ? Visibility.Collapsed : Visibility.Visible;
@@ -166,6 +172,7 @@ public partial class MainWindow : Window
             ? "Virtual display driver is not installed."
             : $"Virtual display driver is not installed or not responding: {connectionError}");
         InstallDriverButton.Visibility = Visibility.Visible;
+        DriverHelp.Visibility = Visibility.Visible;
         InstallDriverButton.IsEnabled = true;
         AddDisplayButton.IsEnabled = false;
         RemoveDisplayButton.IsEnabled = false;

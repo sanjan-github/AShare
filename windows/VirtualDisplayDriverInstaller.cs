@@ -14,7 +14,7 @@ internal sealed class VirtualDisplayDriverInstaller
     private const string Version = "26.12.3";
     private const string ReleaseApi = "https://api.github.com/repos/VirtualDrivers/Virtual-Display-Driver/releases/tags/26.12.3";
 
-    public async Task<bool> IsInstalledAsync()
+    public async Task<int> GetInstalledDeviceCountAsync()
     {
         var startInfo = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "pnputil.exe"))
         {
@@ -39,7 +39,12 @@ internal sealed class VirtualDisplayDriverInstaller
             throw new IOException($"Windows could not check for the display driver: {error.Trim()}");
         }
 
-        return Regex.IsMatch(output, @"(?im)^\s*Instance ID:\s*ROOT\\DISPLAY\\");
+        return Regex.Matches(output, @"(?im)^\s*Instance ID:\s*ROOT\\DISPLAY\\").Count;
+    }
+
+    public async Task<bool> IsInstalledAsync()
+    {
+        return await GetInstalledDeviceCountAsync() > 0;
     }
 
     public async Task InstallAsync(Action<string> reportProgress)

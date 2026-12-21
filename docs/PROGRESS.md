@@ -18,7 +18,7 @@
 - [x] Check the exact `Root\MttVDD` hardware ID before setup; skip setup when an existing virtual display device is found.
 - [x] Build the Windows app with no warnings or errors; check setup script syntax and PowerShell 5.1 embedded C# compilation.
 - [ ] Confirm one screen on/off behavior on Windows with the signed driver; owner currently sees two virtual display devices from repeated setup.
-- [ ] Confirm screen controls from an elevated AShare process; current non-elevated process gets access denied on the driver's named pipe.
+- [ ] Diagnose pipe control from an elevated AShare process; Windows lists two started virtual driver devices, but the elevated app reports that the pipe is not responding.
 - [ ] Implement USB phone streaming; the Android app is still an empty starter screen.
 
 ## Blockers
