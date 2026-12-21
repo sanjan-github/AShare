@@ -2,7 +2,7 @@
 
 AShare aims to make an Android phone a second screen for a Windows PC. The first release will focus on a local USB connection.
 
-The project is in Phase 1. The apps are not ready for daily use.
+The project has a Windows virtual display control and an early USB connection handshake. Video streaming is not implemented yet, so the phone cannot show the Windows screen yet.
 
 ## Project folders
 
@@ -37,7 +37,9 @@ Run the app with:
 dotnet run --project .\windows\AShare.Windows.csproj
 ```
 
-The Android project has built. Launch on Android still needs a connected phone or emulator. The Windows app has built and opened.
+AShare includes the Android Debug Bridge files it needs for USB detection and connection forwarding. On the phone, enable USB debugging, connect by USB, unlock the phone, and approve this PC when Android asks. Keep the AShare phone app open while connecting.
+
+The Windows app has built. The Phase 3a Android source needs a fresh APK build before it can be installed and checked on a phone.
 
 ## License
 

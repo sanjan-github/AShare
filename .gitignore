@@ -3,6 +3,7 @@
 .dotnet-home/
 .dotnet-install.ps1
 android/.gradle-cache/
+android/.gradle-user-home/
 android/.gradle/
 android/local.properties
 windows/bin/

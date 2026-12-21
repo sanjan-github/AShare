@@ -12,8 +12,10 @@ The Android Gradle Plugin is published by Google. Verify its exact notices and t
 
 ## Windows app
 
-The Windows starter app uses .NET and WPF, with no third-party NuGet packages. .NET components have component-specific licences. See <https://dotnet.microsoft.com/en-us/platform/open-source>.
+The Windows app uses .NET and WPF, with no third-party NuGet packages. .NET components have component-specific licences. See <https://dotnet.microsoft.com/en-us/platform/open-source>.
+
+AShare bundles `adb.exe`, `AdbWinApi.dll`, `AdbWinUsbApi.dll`, and `libwinpthread-1.dll` from Android SDK Platform-Tools 37.0.1. ADB source is Apache License 2.0. The package's full notices are included at `windows/tools/platform-tools/NOTICE.txt`. Upstream source and release notes: <https://android.googlesource.com/platform/packages/modules/adb/> and <https://developer.android.com/tools/releases/platform-tools>.
 
 AShare uses the Virtual Display Driver named-pipe interface and can install its signed driver package from the upstream 26.12.3 release. The driver is MIT-licensed; its notice is in `licenses/VirtualDisplayDriver-LICENSE.txt`. Upstream source and release: <https://github.com/VirtualDrivers/Virtual-Display-Driver>.
 
-No adb, FFmpeg, or scrcpy binaries are bundled.
+FFmpeg and scrcpy are not bundled.

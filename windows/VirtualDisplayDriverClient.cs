@@ -47,22 +47,30 @@ internal sealed class VirtualDisplayDriverClient
                 ".", PipeName, PipeDirection.InOut, PipeOptions.Asynchronous);
 
             await pipe.ConnectAsync(cancellation.Token);
+            // Start draining before sending. The driver may reply and disconnect
+            // immediately; waiting until after WriteAsync can lose that reply.
+            var responseTask = ReadResponseAsync(pipe, cancellation.Token);
             await pipe.WriteAsync(Encoding.Unicode.GetBytes(command), cancellation.Token);
             await pipe.FlushAsync(cancellation.Token);
-
-            using var response = new MemoryStream();
-            var buffer = new byte[1024];
-            int bytesRead;
-            while ((bytesRead = await pipe.ReadAsync(buffer, cancellation.Token)) > 0)
-            {
-                response.Write(buffer, 0, bytesRead);
-            }
-
-            return Encoding.UTF8.GetString(response.ToArray());
+            return await responseTask;
         }
         finally
         {
             commandLock.Release();
         }
+    }
+
+    private static async Task<string> ReadResponseAsync(
+        NamedPipeClientStream pipe, CancellationToken cancellationToken)
+    {
+        using var response = new MemoryStream();
+        var buffer = new byte[1024];
+        int bytesRead;
+        while ((bytesRead = await pipe.ReadAsync(buffer, cancellationToken)) > 0)
+        {
+            response.Write(buffer, 0, bytesRead);
+        }
+
+        return Encoding.UTF8.GetString(response.ToArray());
     }
 }

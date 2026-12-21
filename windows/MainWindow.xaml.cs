@@ -10,11 +10,20 @@ public partial class MainWindow : Window
 {
     private readonly VirtualDisplayDriverClient driver = new();
     private readonly VirtualDisplayDriverInstaller driverInstaller = new();
+    private readonly UsbPhoneConnection phoneConnection = new();
+    private bool closeAfterPhoneDisconnect;
 
     public MainWindow()
     {
         InitializeComponent();
         Loaded += MainWindow_Loaded;
+        phoneConnection.StatusChanged += status => Dispatcher.BeginInvoke(() =>
+        {
+            PhoneStatus.Text = status;
+            ConnectPhoneButton.IsEnabled = true;
+            DisconnectPhoneButton.IsEnabled = false;
+        });
+        Closing += MainWindow_Closing;
     }
 
     private async void MainWindow_Loaded(object sender, RoutedEventArgs e)
@@ -30,6 +39,51 @@ public partial class MainWindow : Window
     private async void RemoveDisplayButton_Click(object sender, RoutedEventArgs e)
     {
         await SetDisplayCountAsync(0);
+    }
+
+    private async void ConnectPhoneButton_Click(object sender, RoutedEventArgs e)
+    {
+        ConnectPhoneButton.IsEnabled = false;
+        var connected = false;
+        try
+        {
+            await phoneConnection.ConnectAsync(status => PhoneStatus.Text = status);
+            connected = true;
+            DisconnectPhoneButton.IsEnabled = true;
+        }
+        catch (Exception exception) when (exception is IOException or InvalidOperationException or TimeoutException or
+                                             OperationCanceledException or System.Net.Sockets.SocketException or
+                                             System.ComponentModel.Win32Exception)
+        {
+            PhoneStatus.Text = exception is System.Net.Sockets.SocketException
+                ? "Could not reach AShare on the phone. Open it and keep it on screen."
+                : exception.Message;
+            DisconnectPhoneButton.IsEnabled = false;
+        }
+        finally
+        {
+            ConnectPhoneButton.IsEnabled = !connected;
+        }
+    }
+
+    private async void DisconnectPhoneButton_Click(object sender, RoutedEventArgs e)
+    {
+        DisconnectPhoneButton.IsEnabled = false;
+        await phoneConnection.DisconnectAsync();
+        PhoneStatus.Text = "Phone disconnected.";
+    }
+
+    private async void MainWindow_Closing(object? sender, CancelEventArgs e)
+    {
+        if (closeAfterPhoneDisconnect)
+        {
+            return;
+        }
+
+        e.Cancel = true;
+        await phoneConnection.DisconnectAsync();
+        closeAfterPhoneDisconnect = true;
+        Close();
     }
 
     private void AdministratorButton_Click(object sender, RoutedEventArgs e)

@@ -1,8 +1,8 @@
 <Window x:Class="AShare.Windows.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="AShare" Height="460" Width="640"
-        MinHeight="360" MinWidth="480"
+        Title="AShare" Height="560" Width="640"
+        MinHeight="460" MinWidth="480"
         WindowStartupLocation="CenterScreen">
   <Grid Background="#F5F8F8">
     <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Width="440">
@@ -28,8 +28,16 @@
         <Button x:Name="RemoveDisplayButton" Content="Turn screen off" Click="RemoveDisplayButton_Click"
                 MinWidth="150" Padding="14,10" IsEnabled="False"/>
       </StackPanel>
-      <TextBlock Text="USB phone streaming is not available yet. The Android app is still a starter screen."
-                 Margin="0,24,0,0" FontSize="14" Foreground="#465B5A" TextWrapping="Wrap"/>
+      <TextBlock Text="USB phone connection" Margin="0,24,0,0" FontSize="18"
+                 FontWeight="SemiBold" Foreground="#123C3A"/>
+      <TextBlock x:Name="PhoneStatus" Text="Open AShare on your phone, then connect it by USB."
+                 Margin="0,8,0,12" FontSize="14" Foreground="#465B5A" TextWrapping="Wrap"/>
+      <StackPanel Orientation="Horizontal">
+        <Button x:Name="ConnectPhoneButton" Content="Connect phone" Click="ConnectPhoneButton_Click"
+                MinWidth="150" Padding="14,10" Margin="0,0,12,0"/>
+        <Button x:Name="DisconnectPhoneButton" Content="Disconnect phone" Click="DisconnectPhoneButton_Click"
+                MinWidth="150" Padding="14,10" IsEnabled="False"/>
+      </StackPanel>
     </StackPanel>
   </Grid>
 </Window>

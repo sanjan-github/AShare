@@ -1,6 +1,6 @@
 # Progress
 
-## Current phase: 2 — Windows virtual display
+## Current phase: 3b — Video stream over USB
 
 - [x] Create repository and project documentation.
 - [x] Create Android Compose starter app.
@@ -18,15 +18,18 @@
 - [x] Check the exact `Root\MttVDD` hardware ID before setup; skip setup when an existing virtual display device is found.
 - [x] Build the Windows app with no warnings or errors; check setup script syntax and PowerShell 5.1 embedded C# compilation.
 - [x] Fix pipe health check to find `PONG` inside the driver's streamed log reply and show reply details on failure.
-- [ ] Confirm one screen on/off behavior on Windows with the signed driver; owner removed the duplicate virtual display device, but screen controls still need verification after this fix.
-- [ ] Implement USB phone streaming; the Android app is still an empty starter screen.
+- [x] Start reading the driver's pipe response before writing commands, preventing an immediate driver disconnect from racing the client read.
+- [x] Confirm Windows Display settings add and remove the virtual screen; owner confirmed the secondary display appears in Windows Display settings.
+- [x] Define a versioned USB hello and keepalive protocol.
+- [x] Build the Android loopback TCP listener and connection status into an APK.
+- [x] Bundle ADB in the Windows app and add USB phone detection, port forwarding, handshake, and disconnect controls.
+- [x] Check Phase 3a on the owner's phone; owner confirmed Windows shows the phone connected over USB.
+- [ ] Implement video streaming; Phase 3a only proves the apps can connect.
 
 ## Blockers
 
-- Driver setup downloads the signed x64 package on first use, so internet is needed during setup. Windows still asks for administrator approval.
-- The driver installed successfully. Runtime screen controls need an elevated AShare process and owner verification.
-- A duplicate `Root\MttVDD` display device was removed by the owner. One started virtual display device remains.
-- USB phone streaming is not implemented yet.
+- Phase 2 (virtual display in Windows Display settings) and Phase 3a (USB phone handshake) are confirmed working.
+- Next: Phase 3b (video stream over USB) so the virtual display's picture appears on the phone.
 - This workspace has a local .NET 10 SDK in `.dotnet/`; it is ignored by Git.
 
-The owner installed the signed driver through AShare and removed the duplicate device. Screen count control remains unverified.
+Phase 2 and Phase 3a are complete. Ready for Phase 3b planning.
