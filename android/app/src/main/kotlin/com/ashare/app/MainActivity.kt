@@ -1,6 +1,8 @@
 package com.ashare.app
 
+import android.content.Intent
 import android.content.pm.ActivityInfo
+import android.net.Uri
 import android.os.Bundle
 import android.view.SurfaceHolder
 import android.view.SurfaceView
@@ -9,15 +11,26 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.DisposableEffect
@@ -27,6 +40,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.ashare.app.ui.theme.AShareTheme
@@ -48,18 +62,39 @@ import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
 
 class MainActivity : ComponentActivity() {
-  private val io = Executors.newSingleThreadExecutor()
+  private val usbExecutor = Executors.newSingleThreadExecutor()
+  private val wifiExecutor = Executors.newSingleThreadExecutor()
   private val player = H264StreamPlayer()
   private val audioPlayer = AudioStreamPlayer()
+
   @Volatile private var serverSocket: ServerSocket? = null
   @Volatile private var sessionSocket: Socket? = null
   @Volatile private var stopping = false
+  @Volatile private var wifiDisconnectRequested = false
+  private var promptedWifiOnLaunch = false
+
   private var connectionStatus by mutableStateOf("Waiting for USB connection")
+  private var wifiEnabled by mutableStateOf(true)
+  private var wifiStatus by mutableStateOf("Turn on Wi-Fi pairing on Windows, then scan for your laptop.")
+  private var discoveredHosts by mutableStateOf<List<DiscoveredHost>>(emptyList())
+  private var selectedHostIp by mutableStateOf("")
+  private var candidateHostIps by mutableStateOf<List<String>>(emptyList())
+  private var selectedHostPort by mutableStateOf("39082")
+  private var selectedFingerprint by mutableStateOf("")
+  private var pairingCode by mutableStateOf("")
+  private var wifiConnecting by mutableStateOf(false)
+  private var wifiConnected by mutableStateOf(false)
   private var streamingWidth by mutableStateOf(0)
   private var streamingHeight by mutableStateOf(0)
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
+
+    refreshWifiState()
+    if (!wifiEnabled && !promptedWifiOnLaunch) {
+      promptedWifiOnLaunch = true
+      WifiClient.openWifiPrompt(this)
+    }
 
     enableEdgeToEdge()
     setContent {
@@ -118,28 +153,310 @@ class MainActivity : ComponentActivity() {
         } else {
           Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             Column(
-              modifier = Modifier.fillMaxSize().padding(28.dp),
-              verticalArrangement = Arrangement.Center
+              modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 24.dp, vertical = 48.dp),
+              verticalArrangement = Arrangement.Top
             ) {
               Text("AShare", style = MaterialTheme.typography.headlineLarge)
-              Spacer(Modifier.height(8.dp))
+              Spacer(Modifier.height(4.dp))
               Text("Second screen", style = MaterialTheme.typography.titleMedium)
-              Spacer(Modifier.height(32.dp))
+
+              Spacer(Modifier.height(24.dp))
               Text("USB connection", style = MaterialTheme.typography.titleLarge)
-              Spacer(Modifier.height(12.dp))
+              Spacer(Modifier.height(8.dp))
               Text(connectionStatus, style = MaterialTheme.typography.bodyLarge)
-              Spacer(Modifier.height(20.dp))
+              Spacer(Modifier.height(6.dp))
               Text(
                 "Keep AShare open while connecting. Turn on USB debugging and approve this computer if Android asks.",
-                style = MaterialTheme.typography.bodyMedium
+                style = MaterialTheme.typography.bodySmall
               )
+
+              Spacer(Modifier.height(28.dp))
+              Text("Wi-Fi connection", style = MaterialTheme.typography.titleLarge)
+              Spacer(Modifier.height(8.dp))
+
+              if (!wifiEnabled) {
+                Card(modifier = Modifier.fillMaxWidth()) {
+                  Column(modifier = Modifier.padding(16.dp)) {
+                    Text(
+                      "Wi-Fi is turned off. Turn on Wi-Fi to connect wirelessly (unless using your phone's hotspot).",
+                      style = MaterialTheme.typography.bodyMedium
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Button(onClick = { WifiClient.openWifiPrompt(this@MainActivity) }) {
+                      Text("Turn on Wi-Fi")
+                    }
+                  }
+                }
+                Spacer(Modifier.height(12.dp))
+              }
+
+              Text(wifiStatus, style = MaterialTheme.typography.bodyMedium)
+              Spacer(Modifier.height(12.dp))
+
+              Row(modifier = Modifier.fillMaxWidth()) {
+                OutlinedButton(
+                  onClick = ::discoverLaptops,
+                  enabled = !wifiConnecting && !wifiConnected
+                ) {
+                  Text("Find laptop")
+                }
+                Spacer(Modifier.width(12.dp))
+                if (wifiConnected) {
+                  Button(onClick = ::disconnectWifi) {
+                    Text("Disconnect Wi-Fi")
+                  }
+                }
+              }
+
+              if (discoveredHosts.isNotEmpty()) {
+                Spacer(Modifier.height(12.dp))
+                discoveredHosts.forEach { host ->
+                  Card(
+                    modifier = Modifier
+                      .fillMaxWidth()
+                      .padding(vertical = 4.dp)
+                      .clickable {
+                        selectedHostIp = host.ip
+                        selectedHostPort = host.port.toString()
+                        selectedFingerprint = host.fingerprintHex
+                        wifiStatus = "Selected ${host.name} (${host.ip}). Enter the pairing code from Windows."
+                      }
+                  ) {
+                    Column(modifier = Modifier.padding(12.dp)) {
+                      Text("${host.name} (${host.ip})", style = MaterialTheme.typography.titleSmall)
+                      Text("Tap to select", style = MaterialTheme.typography.bodySmall)
+                    }
+                  }
+                }
+              }
+
+              Spacer(Modifier.height(12.dp))
+              OutlinedTextField(
+                value = selectedHostIp,
+                onValueChange = {
+                  selectedHostIp = it
+                  candidateHostIps = emptyList()
+                  selectedFingerprint = ""
+                },
+                label = { Text("Laptop IP address") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+              )
+              Spacer(Modifier.height(8.dp))
+              OutlinedTextField(
+                value = pairingCode,
+                onValueChange = { pairingCode = it.filter(Char::isDigit).take(6) },
+                label = { Text("6-digit pairing code") },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                modifier = Modifier.fillMaxWidth()
+              )
+              Spacer(Modifier.height(14.dp))
+              Button(
+                onClick = ::connectOverWifi,
+                enabled = !wifiConnecting && !wifiConnected && selectedHostIp.isNotBlank() && pairingCode.length == 6,
+                modifier = Modifier.fillMaxWidth()
+              ) {
+                Text(if (wifiConnecting) "Connecting over Wi-Fi…" else "Connect over Wi-Fi")
+              }
+              if (!wifiConnected && selectedHostIp.isBlank()) {
+                Spacer(Modifier.height(6.dp))
+                Text(
+                  "Enter the Laptop IP from Windows, tap Find laptop, or scan the Windows QR code with your phone camera.",
+                  style = MaterialTheme.typography.bodySmall
+                )
+              }
             }
           }
         }
       }
     }
 
-    io.execute(::serveUsbConnection)
+    usbExecutor.execute(::serveUsbConnection)
+    handlePairingIntent(intent)
+  }
+
+  override fun onNewIntent(intent: Intent) {
+    super.onNewIntent(intent)
+    setIntent(intent)
+    handlePairingIntent(intent)
+  }
+
+  private fun handlePairingIntent(incomingIntent: Intent?) {
+    val uri: Uri = incomingIntent?.data ?: return
+    if (!uri.scheme.equals("ashare", ignoreCase = true) || !uri.host.equals("pair", ignoreCase = true)) {
+      return
+    }
+
+    val ipsParam = uri.getQueryParameter("ips").orEmpty()
+    val ips = ipsParam.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+    val port = uri.getQueryParameter("port")?.trim().orEmpty()
+    val code = uri.getQueryParameter("code")?.filter(Char::isDigit)?.take(6).orEmpty()
+    val fp = uri.getQueryParameter("fp")?.trim().orEmpty()
+
+    if (ips.isNotEmpty()) {
+      candidateHostIps = ips
+      selectedHostIp = ips.first()
+    }
+    if (port.isNotEmpty()) {
+      selectedHostPort = port
+    }
+    if (fp.isNotEmpty()) {
+      selectedFingerprint = fp
+    }
+    if (code.length == 6) {
+      pairingCode = code
+    }
+
+    if (ips.isNotEmpty() && code.length == 6 && !wifiConnected && !wifiConnecting) {
+      connectOverWifi()
+    }
+  }
+
+  override fun onResume() {
+    super.onResume()
+    refreshWifiState()
+  }
+
+  private fun refreshWifiState() {
+    wifiEnabled = WifiClient.isWifiEnabled(this)
+  }
+
+  private fun discoverLaptops() {
+    refreshWifiState()
+    if (!wifiEnabled) {
+      WifiClient.openWifiPrompt(this)
+    }
+
+    wifiStatus = "Searching local Wi-Fi for AShare…"
+    wifiExecutor.execute {
+      val hosts = WifiClient.discoverHosts()
+      runOnUiThread {
+        discoveredHosts = hosts
+        if (hosts.isEmpty()) {
+          wifiStatus = "No laptop found yet. Start Wi-Fi pairing on Windows, or type the laptop IP shown there."
+        } else {
+          val first = hosts.first()
+          if (selectedHostIp.isBlank()) {
+            selectedHostIp = first.ip
+            selectedHostPort = first.port.toString()
+            selectedFingerprint = first.fingerprintHex
+          }
+          wifiStatus = "Found ${hosts.size} laptop(s). Enter the 6-digit pairing code from Windows."
+        }
+      }
+    }
+  }
+
+  private fun connectOverWifi() {
+    refreshWifiState()
+    val primaryHost = selectedHostIp.trim()
+    val hostsToTry = buildList {
+      if (primaryHost.isNotEmpty()) add(primaryHost)
+      for (ip in candidateHostIps) {
+        if (ip != primaryHost) add(ip)
+      }
+    }
+    val port = selectedHostPort.trim().toIntOrNull() ?: 39082
+    val code = pairingCode.trim()
+    val fingerprint = selectedFingerprint.ifBlank { null }
+
+    if (hostsToTry.isEmpty() || code.length != 6) {
+      wifiStatus = "Enter the laptop IP and 6-digit pairing code."
+      return
+    }
+
+    wifiDisconnectRequested = false
+    wifiConnecting = true
+    wifiStatus = "Connecting securely to ${hostsToTry.first()}…"
+
+    wifiExecutor.execute {
+      var attempt = 0
+      while (!stopping && !wifiDisconnectRequested) {
+        var lastError: Exception? = null
+        var connectedSocket: javax.net.ssl.SSLSocket? = null
+        var connectedIp = hostsToTry.first()
+
+        for (candidateIp in hostsToTry) {
+          if (stopping || wifiDisconnectRequested) break
+          try {
+            connectedSocket = WifiClient.connectTls(candidateIp, port, fingerprint)
+            connectedIp = candidateIp
+            break
+          } catch (e: Exception) {
+            lastError = e
+          }
+        }
+
+        try {
+          val tlsSocket = connectedSocket ?: throw (lastError ?: IOException("Could not reach Windows."))
+          sessionSocket = tlsSocket
+          val input = tlsSocket.getInputStream()
+          val output = DataOutputStream(tlsSocket.getOutputStream())
+          output.write(("$HELLO $code\n").toByteArray(StandardCharsets.UTF_8))
+          output.flush()
+
+          if (readLineUtf8(input) != HELLO || readLineUtf8(input) != CONNECTED) {
+            throw IOException("Windows rejected the pairing code.")
+          }
+
+          runOnUiThread {
+            selectedHostIp = connectedIp
+            wifiConnecting = false
+            wifiConnected = true
+            wifiStatus = "Connected to Windows over Wi-Fi ($connectedIp)."
+          }
+
+          runBinarySessionLoop(tlsSocket, input, output)
+          if (wifiDisconnectRequested || stopping) break
+
+          runOnUiThread {
+            wifiConnected = false
+            wifiConnecting = true
+            wifiStatus = "Wi-Fi connection lost. Reconnecting…"
+          }
+        } catch (exception: Exception) {
+          if (wifiDisconnectRequested || stopping) break
+          attempt++
+          if (attempt >= 5) {
+            runOnUiThread {
+              wifiConnecting = false
+              wifiConnected = false
+              wifiStatus = "Wi-Fi connection failed: ${exception.message ?: "Check Wi-Fi and firewall."}"
+            }
+            break
+          }
+          runOnUiThread {
+            wifiStatus = "Reconnecting over Wi-Fi ($attempt/5)…"
+          }
+          try {
+            Thread.sleep(2000)
+          } catch (_: InterruptedException) {
+            break
+          }
+        }
+      }
+
+      runOnUiThread {
+        wifiConnecting = false
+        wifiConnected = false
+      }
+    }
+  }
+
+  private fun disconnectWifi() {
+    wifiDisconnectRequested = true
+    try {
+      sessionSocket?.close()
+    } catch (_: IOException) {
+      // Ignore close error.
+    }
+    wifiConnected = false
+    wifiConnecting = false
+    wifiStatus = "Wi-Fi disconnected."
   }
 
   private fun serveUsbConnection() {
@@ -152,7 +469,7 @@ class MainActivity : ComponentActivity() {
 
         while (!stopping) {
           try {
-            server.accept().use(::handleConnection)
+            server.accept().use(::handleUsbConnection)
           } catch (exception: IOException) {
             if (!stopping) showStatus("USB connection stopped: ${exception.message}")
           }
@@ -163,10 +480,9 @@ class MainActivity : ComponentActivity() {
     }
   }
 
-  private fun handleConnection(socket: Socket) {
+  private fun handleUsbConnection(socket: Socket) {
     sessionSocket = socket
     socket.tcpNoDelay = true
-    var pingScheduler: ScheduledExecutorService? = null
     try {
       val input = socket.getInputStream()
       val output = DataOutputStream(socket.getOutputStream())
@@ -177,6 +493,18 @@ class MainActivity : ComponentActivity() {
       output.flush()
       showStatus("Connected to Windows over USB")
 
+      runBinarySessionLoop(socket, input, output)
+    } catch (_: IOException) {
+      // The Windows app or USB link closed the session.
+    } finally {
+      if (sessionSocket === socket) sessionSocket = null
+      if (!stopping) showStatus("Waiting for AShare on Windows")
+    }
+  }
+
+  private fun runBinarySessionLoop(socket: Socket, input: InputStream, output: DataOutputStream) {
+    var pingScheduler: ScheduledExecutorService? = null
+    try {
       val writeLock = Any()
       pingScheduler = Executors.newSingleThreadScheduledExecutor()
       pingScheduler.scheduleWithFixedDelay(
@@ -247,9 +575,7 @@ class MainActivity : ComponentActivity() {
         }
       }
     } catch (_: EOFException) {
-      // The Windows app closed the session.
-    } catch (_: IOException) {
-      // The Windows app or USB link closed the session.
+      // Session closed cleanly.
     } finally {
       pingScheduler?.shutdownNow()
       audioPlayer.reset()
@@ -258,8 +584,12 @@ class MainActivity : ComponentActivity() {
         streamingWidth = 0
         streamingHeight = 0
       }
+      try {
+        socket.close()
+      } catch (_: IOException) {
+        // Ignore close error.
+      }
       if (sessionSocket === socket) sessionSocket = null
-      if (!stopping) showStatus("Waiting for AShare on Windows")
     }
   }
 
@@ -286,6 +616,7 @@ class MainActivity : ComponentActivity() {
 
   override fun onDestroy() {
     stopping = true
+    wifiDisconnectRequested = true
     audioPlayer.reset()
     player.reset()
     try {
@@ -294,7 +625,8 @@ class MainActivity : ComponentActivity() {
     } catch (_: IOException) {
       // Closing the sockets wakes the accept and read calls.
     }
-    io.shutdownNow()
+    usbExecutor.shutdownNow()
+    wifiExecutor.shutdownNow()
     super.onDestroy()
   }
 

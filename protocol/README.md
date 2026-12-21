@@ -36,3 +36,12 @@ Immediately after Android sends `CONNECTED ASHARE/1`, both sides switch from UTF
 | `0x05` | `DISCONNECT` | Either | Empty (0 bytes), clean session end |
 | `0x06` | `AUDIO_CONFIG` | Windows | `sampleRate` (4B BE int) + `channels` (4B BE int) + `bitsPerSample` (4B BE int) |
 | `0x07` | `AUDIO_PCM` | Windows | Signed 16-bit little-endian PCM audio samples |
+
+## Phase 5: Wi-Fi and QR pairing
+
+For wireless sessions, Windows hosts a TLS 1.2/1.3 server on TCP port `39082` (`0.0.0.0`) using an ephemeral self-signed ECDSA P-256 certificate, and listens on UDP port `39083` for local discovery.
+
+1. **Discovery (UDP `39083`)**: Android sends `ASHARE_DISCOVER/1`; Windows replies `ASHARE_HOST/1|<hostName>|<port>|<sha256FingerprintHex>`.
+2. **QR Payload**: Windows displays a QR code containing `ashare://pair?ips=<ip1,ip2,...>&port=<port>&code=<6digits>&fp=<sha256FingerprintHex>`, alongside the 6-digit pairing code and candidate IPv4 addresses.
+3. **TLS Handshake**: Android connects over TLS, verifies the server certificate's SHA-256 fingerprint, and sends `HELLO ASHARE/1 <6digits>\n`.
+4. **Session**: Windows verifies the 6-digit code, replies `HELLO ASHARE/1\n` and `CONNECTED ASHARE/1\n`, and then both sides use the same binary frames (`0x01`–`0x07`) as USB.

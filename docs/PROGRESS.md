@@ -1,6 +1,6 @@
 # Progress
 
-## Current phase: 5 — Wi-Fi and QR pairing
+## Current phase: 6 — Touch, themes, settings, and audio routing
 
 - [x] Create repository and project documentation.
 - [x] Create Android Compose starter app.
@@ -36,10 +36,17 @@
 - [x] Add 60 fps (battery/network saver) and 120 fps (smooth) selector in the Windows UI.
 - [x] Confirm on-device that 1080p @ 60/120 fps video and laptop audio play smoothly and in sync; owner confirmed Phase 4 is working properly.
 
+## Phase 5
+
+- [x] Document Wi-Fi TLS + UDP discovery + QR pairing protocol in `protocol/README.md`.
+- [x] Add Windows TLS Wi-Fi host (`WifiPhoneHost`), pure C# QR code generator (`QrCodeGenerator`), and Wi-Fi pairing UI.
+- [x] Add Android Wi-Fi prompt on launch/connect (`Settings.Panel.ACTION_WIFI`), UDP LAN discovery across Wi-Fi and hotspots (`WifiClient`), TLS fingerprint pinning, 6-digit pairing code entry, and auto-reconnect.
+- [x] Confirm on-device wireless streaming over Wi-Fi/hotspot. Owner confirmed QR pairing opens AShare and connects over Wi-Fi.
+
 ## Blockers
 
-- Phase 4 (hardware-accelerated 60/120 fps video + WASAPI laptop audio to Android `AudioTrack` + `PerMonitorV2` cursor alignment) is confirmed working.
-- Next: Phase 5 (Wi-Fi + QR pairing) so AShare works without a USB cable.
+- Phase 5 (Wi-Fi + TLS + UDP discovery + `ashare://pair` QR deep-link pairing) is confirmed working.
+- Next: Phase 6 (touch input, themes, settings, audio output routing + ongoing Android notification, and UI polish).
 - This workspace has a local .NET 10 SDK in `.dotnet/`; it is ignored by Git.
 
-Phase 4 is complete. Ready for Phase 5 planning.
+Phase 5 is complete. Ready for Phase 6 planning.

@@ -11,6 +11,7 @@ public partial class MainWindow : Window
     private readonly VirtualDisplayDriverClient driver = new();
     private readonly VirtualDisplayDriverInstaller driverInstaller = new();
     private readonly UsbPhoneConnection phoneConnection = new();
+    private readonly WifiPhoneHost wifiHost = new();
     private bool closeAfterPhoneDisconnect;
 
     public MainWindow()
@@ -22,6 +23,14 @@ public partial class MainWindow : Window
             PhoneStatus.Text = status;
             ConnectPhoneButton.IsEnabled = true;
             DisconnectPhoneButton.IsEnabled = false;
+        });
+        wifiHost.ClientConnected += () => Dispatcher.BeginInvoke(async () =>
+        {
+            await TryStartWifiStreamingIfDisplayActiveAsync();
+        });
+        wifiHost.StatusChanged += status => Dispatcher.BeginInvoke(() =>
+        {
+            WifiStatus.Text = status;
         });
         Closing += MainWindow_Closing;
     }
@@ -83,6 +92,7 @@ public partial class MainWindow : Window
 
         e.Cancel = true;
         await phoneConnection.DisconnectAsync();
+        await wifiHost.StopHostingAsync();
         closeAfterPhoneDisconnect = true;
         Close();
     }
@@ -149,6 +159,10 @@ public partial class MainWindow : Window
             {
                 await phoneConnection.StopStreamingAsync();
             }
+            if (count == 0 && wifiHost.IsConnected)
+            {
+                await wifiHost.StopStreamingAsync();
+            }
 
             await driver.SetDisplayCountAsync(count);
             resultMessage = count == 1
@@ -159,6 +173,11 @@ public partial class MainWindow : Window
             {
                 await Task.Delay(500);
                 await TryStartStreamingIfDisplayActiveAsync();
+            }
+            if (count == 1 && wifiHost.IsConnected)
+            {
+                await Task.Delay(500);
+                await TryStartWifiStreamingIfDisplayActiveAsync();
             }
         }
         catch (UnauthorizedAccessException)
@@ -193,7 +212,67 @@ public partial class MainWindow : Window
             {
                 PhoneStatus.Text = $"Streaming virtual screen ({updated.Width}×{updated.Height} @ {updated.RefreshRate} fps) over USB.";
             }
+            if (wifiHost.IsConnected)
+            {
+                WifiStatus.Text = $"Streaming virtual screen ({updated.Width}×{updated.Height} @ {updated.RefreshRate} fps) over Wi-Fi.";
+            }
         }
+    }
+
+    private async void StartWifiButton_Click(object sender, RoutedEventArgs e)
+    {
+        StartWifiButton.IsEnabled = false;
+        try
+        {
+            var info = await wifiHost.StartHostingAsync();
+            WifiQrImage.Source = QrCodeGenerator.Render(info.QrPayload);
+            WifiCodeText.Text = info.PairingCode;
+            WifiNetworkText.Text = $"Port {info.Port} • IPs: {string.Join(", ", info.CandidateIps)}\nIf Windows Firewall asks, allow AShare on Private networks.";
+            WifiPairingPanel.Visibility = Visibility.Visible;
+            WifiStatus.Text = "Ready for Wi-Fi pairing. Open AShare on your phone and enter the pairing code.";
+            StopWifiButton.IsEnabled = true;
+        }
+        catch (Exception exception) when (exception is IOException or System.Net.Sockets.SocketException)
+        {
+            WifiStatus.Text = exception.Message;
+            StartWifiButton.IsEnabled = true;
+            StopWifiButton.IsEnabled = false;
+        }
+    }
+
+    private async void StopWifiButton_Click(object sender, RoutedEventArgs e)
+    {
+        StopWifiButton.IsEnabled = false;
+        await wifiHost.StopHostingAsync();
+        WifiPairingPanel.Visibility = Visibility.Collapsed;
+        WifiQrImage.Source = null;
+        WifiCodeText.Text = "------";
+        WifiStatus.Text = "Wi-Fi pairing stopped.";
+        StartWifiButton.IsEnabled = true;
+    }
+
+    private async Task TryStartWifiStreamingIfDisplayActiveAsync()
+    {
+        var display = VirtualDisplayLocator.FindVirtualDisplay();
+        if (display is null)
+        {
+            WifiStatus.Text = "Phone connected over Wi-Fi. Turn on the virtual screen to start streaming.";
+            return;
+        }
+
+        var targetFps = GetSelectedFps();
+        var activeDisplay = VirtualDisplayLocator.TrySetPreferredMode(display.Value, 1920, 1080, targetFps);
+        if (targetFps > 60 && activeDisplay.RefreshRate < targetFps)
+        {
+            activeDisplay = VirtualDisplayLocator.TrySetPreferredMode(activeDisplay, 1920, 1080, 60);
+        }
+
+        await wifiHost.StartStreamingAsync(
+            activeDisplay,
+            error => Dispatcher.BeginInvoke(() => WifiStatus.Text = $"Wi-Fi streaming stopped: {error}"),
+            updated => Dispatcher.BeginInvoke(() =>
+                WifiStatus.Text = $"Streaming virtual screen ({updated.Width}×{updated.Height} @ {updated.RefreshRate} fps) over Wi-Fi."));
+        WifiStatus.Text = $"Streaming virtual screen ({activeDisplay.Width}×{activeDisplay.Height} @ {activeDisplay.RefreshRate} fps) over Wi-Fi.";
     }
 
     private async Task TryStartStreamingIfDisplayActiveAsync()
