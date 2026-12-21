@@ -42,6 +42,29 @@ internal sealed class VirtualDisplayDriverInstaller
         return Regex.Matches(output, @"(?im)^\s*Instance ID:\s*ROOT\\DISPLAY\\").Count;
     }
 
+    public async Task RestartDeviceIfNeededAsync(bool isAdministrator)
+    {
+        var startInfo = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "pnputil.exe"))
+        {
+            UseShellExecute = !isAdministrator,
+            CreateNoWindow = isAdministrator,
+            WindowStyle = ProcessWindowStyle.Hidden
+        };
+        if (!isAdministrator)
+        {
+            startInfo.Verb = "runas";
+        }
+
+        startInfo.ArgumentList.Add("/restart-device");
+        startInfo.ArgumentList.Add("ROOT\\DISPLAY\\0000");
+
+        using var process = Process.Start(startInfo);
+        if (process is not null)
+        {
+            await process.WaitForExitAsync();
+        }
+    }
+
     public async Task<bool> IsInstalledAsync()
     {
         return await GetInstalledDeviceCountAsync() > 0;

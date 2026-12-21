@@ -141,6 +141,22 @@ public partial class MainWindow : Window
 
     private async void RetryDriverButton_Click(object sender, RoutedEventArgs e)
     {
+        RetryDriverButton.IsEnabled = false;
+        DriverStatus.Text = "Restarting virtual display driver and checking pipe…";
+        try
+        {
+            await driverInstaller.RestartDeviceIfNeededAsync(IsAdministrator());
+            await Task.Delay(500);
+        }
+        catch (Win32Exception)
+        {
+            // User cancelled elevation or pnputil failed; still re-check pipe.
+        }
+        finally
+        {
+            RetryDriverButton.IsEnabled = true;
+        }
+
         await RefreshDriverStatusAsync();
     }
 
