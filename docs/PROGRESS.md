@@ -17,16 +17,16 @@
 - [x] Add AShare-managed setup for the signed x64 driver. It verifies the release SHA-256 and asks Windows for administrator approval.
 - [x] Check the exact `Root\MttVDD` hardware ID before setup; skip setup when an existing virtual display device is found.
 - [x] Build the Windows app with no warnings or errors; check setup script syntax and PowerShell 5.1 embedded C# compilation.
-- [ ] Confirm one screen on/off behavior on Windows with the signed driver; owner currently sees two virtual display devices from repeated setup.
-- [ ] Diagnose pipe control from an elevated AShare process; Windows lists two started virtual driver devices, but the elevated app reports that the pipe is not responding.
+- [x] Fix pipe health check to accept the driver's `PONG` reply followed by its heartbeat log line.
+- [ ] Confirm one screen on/off behavior on Windows with the signed driver; owner removed the duplicate virtual display device, but screen controls still need verification after this fix.
 - [ ] Implement USB phone streaming; the Android app is still an empty starter screen.
 
 ## Blockers
 
 - Driver setup downloads the signed x64 package on first use, so internet is needed during setup. Windows still asks for administrator approval.
 - The driver installed successfully. Runtime screen controls need an elevated AShare process and owner verification.
-- Two `Root\MttVDD` display devices already exist from repeated setup. New setup attempts now detect them and skip installation; existing duplicates are not removed.
+- A duplicate `Root\MttVDD` display device was removed by the owner. One started virtual display device remains.
 - USB phone streaming is not implemented yet.
 - This workspace has a local .NET 10 SDK in `.dotnet/`; it is ignored by Git.
 
-The owner installed the signed driver through AShare. No screen count was changed through AShare controls yet.
+The owner installed the signed driver through AShare and removed the duplicate device. Screen count control remains unverified.

@@ -12,7 +12,7 @@ internal sealed class VirtualDisplayDriverClient
     public async Task<bool> IsAvailableAsync()
     {
         var response = await SendCommandAsync("PING", TimeSpan.FromSeconds(3));
-        return response.Trim().Equals("PONG", StringComparison.OrdinalIgnoreCase);
+        return response.TrimStart().StartsWith("PONG", StringComparison.OrdinalIgnoreCase);
     }
 
     public async Task SetDisplayCountAsync(int count)
