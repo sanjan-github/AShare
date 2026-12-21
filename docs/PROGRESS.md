@@ -1,6 +1,6 @@
 # Progress
 
-## Current phase: 4 — High-FPS video and laptop audio
+## Current phase: 5 — Wi-Fi and QR pairing
 
 - [x] Create repository and project documentation.
 - [x] Create Android Compose starter app.
@@ -34,12 +34,12 @@
 - [x] Upgrade Windows H.264 encoder to prefer hardware Media Foundation MFTs (`MFTEnumEx`) with zero-copy `unsafe` BGRA-to-NV12 conversion and 12 Mbps bitrate.
 - [x] Add Windows WASAPI loopback audio capture (`WasapiAudioStreamer`) and Android low-latency `AudioTrack` playback (`AudioStreamPlayer`) over the USB protocol (`AUDIO_CONFIG`, `AUDIO_PCM`).
 - [x] Add 60 fps (battery/network saver) and 120 fps (smooth) selector in the Windows UI.
-- [ ] Confirm on-device that 1080p @ 60/120 fps video and laptop audio play smoothly and in sync; then commit Phase 4 and move to Phase 5 (Wi-Fi + QR pairing).
+- [x] Confirm on-device that 1080p @ 60/120 fps video and laptop audio play smoothly and in sync; owner confirmed Phase 4 is working properly.
 
 ## Blockers
 
-- Phase 2 (virtual display in Windows Display settings) and Phase 3a (USB phone handshake) are confirmed working.
-- Phase 4 (hardware-accelerated 120 fps video + WASAPI laptop audio to Android `AudioTrack`) is built for both Windows (`0 Warning(s), 0 Error(s)`) and Android (`BUILD SUCCESSFUL`). APK install hit `adb.exe: device offline` on `SM_M346B`; awaiting phone reconnection to install and test before Phase 5 (wireless + QR pairing).
+- Phase 4 (hardware-accelerated 60/120 fps video + WASAPI laptop audio to Android `AudioTrack` + `PerMonitorV2` cursor alignment) is confirmed working.
+- Next: Phase 5 (Wi-Fi + QR pairing) so AShare works without a USB cable.
 - This workspace has a local .NET 10 SDK in `.dotnet/`; it is ignored by Git.
 
-Phase 3b is complete. Ready for next phase planning.
+Phase 4 is complete. Ready for Phase 5 planning.
