@@ -660,23 +660,34 @@ class MainActivity : ComponentActivity() {
   }
 
   private fun serveUsbConnection() {
-    try {
-      ServerSocket().use { server ->
-        server.reuseAddress = true
-        server.bind(InetSocketAddress(InetAddress.getByName("127.0.0.1"), PORT))
-        serverSocket = server
-        showStatus("Waiting for AShare on Windows")
+    while (!stopping) {
+      try {
+        ServerSocket().use { server ->
+          server.reuseAddress = true
+          server.bind(InetSocketAddress(InetAddress.getByName("127.0.0.1"), PORT))
+          serverSocket = server
+          showStatus("Waiting for AShare on Windows")
 
-        while (!stopping) {
-          try {
-            server.accept().use(::handleUsbConnection)
-          } catch (exception: IOException) {
-            if (!stopping) showStatus("USB connection stopped: ${exception.message}")
+          while (!stopping) {
+            try {
+              server.accept().use(::handleUsbConnection)
+            } catch (exception: IOException) {
+              if (!stopping) showStatus("USB connection stopped: ${exception.message}")
+            }
           }
         }
+      } catch (exception: IOException) {
+        if (!stopping) {
+          showStatus("Retrying USB listener: ${exception.message}")
+          try {
+            Thread.sleep(500)
+          } catch (_: InterruptedException) {
+            return
+          }
+        }
+      } finally {
+        serverSocket = null
       }
-    } catch (exception: IOException) {
-      if (!stopping) showStatus("Could not start USB connection: ${exception.message}")
     }
   }
 

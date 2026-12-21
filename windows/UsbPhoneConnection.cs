@@ -59,33 +59,67 @@ internal sealed class UsbPhoneConnection
             await RunAdbAsync("-s", serial, "forward", $"tcp:{port}", $"tcp:{DevicePort}");
 
             using var connectTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(8));
-            var newClient = new TcpClient { NoDelay = true };
+            TcpClient? newClient = null;
             try
             {
-                await newClient.ConnectAsync(IPAddress.Loopback, port, connectTimeout.Token);
-                var newStream = newClient.GetStream();
+                NetworkStream? connectedStream = null;
+                for (var attempt = 0; attempt < 2; attempt++)
+                {
+                    var candidate = new TcpClient { NoDelay = true };
+                    try
+                    {
+                        await candidate.ConnectAsync(IPAddress.Loopback, port, connectTimeout.Token);
+                        var candidateStream = candidate.GetStream();
 
-                var helloBytes = Encoding.UTF8.GetBytes(Hello + "\n");
-                await newStream.WriteAsync(helloBytes, connectTimeout.Token);
-                await newStream.FlushAsync(connectTimeout.Token);
+                        var helloBytes = Encoding.UTF8.GetBytes(Hello + "\n");
+                        await candidateStream.WriteAsync(helloBytes, connectTimeout.Token);
+                        await candidateStream.FlushAsync(connectTimeout.Token);
 
-                if (await ReadLineUtf8Async(newStream, connectTimeout.Token) != Hello ||
-                    await ReadLineUtf8Async(newStream, connectTimeout.Token) != Connected)
+                        var line1 = await ReadLineUtf8Async(candidateStream, connectTimeout.Token);
+                        var line2 = line1 == Hello ? await ReadLineUtf8Async(candidateStream, connectTimeout.Token) : null;
+                        if (line1 == Hello && line2 == Connected)
+                        {
+                            newClient = candidate;
+                            connectedStream = candidateStream;
+                            break;
+                        }
+
+                        candidate.Dispose();
+                        if (attempt == 0)
+                        {
+                            await Task.Delay(350, connectTimeout.Token);
+                            continue;
+                        }
+                        throw new IOException("The phone returned an invalid AShare handshake.");
+                    }
+                    catch (IOException) when (attempt == 0)
+                    {
+                        candidate.Dispose();
+                        await Task.Delay(350, connectTimeout.Token);
+                    }
+                    catch
+                    {
+                        candidate.Dispose();
+                        throw;
+                    }
+                }
+
+                if (newClient is null || connectedStream is null)
                 {
                     throw new IOException("The phone returned an invalid AShare handshake.");
                 }
 
                 client = newClient;
-                stream = newStream;
+                stream = connectedStream;
                 deviceSerial = serial;
                 hostPort = port;
                 monitorCancellation = new CancellationTokenSource();
-                _ = MonitorConnectionAsync(newClient, newStream, monitorCancellation.Token);
+                _ = MonitorConnectionAsync(newClient, connectedStream, monitorCancellation.Token);
                 updateStatus("Phone connected over USB.");
             }
             catch
             {
-                newClient.Dispose();
+                newClient?.Dispose();
                 await TryRemoveForwardAsync(serial, port);
                 throw;
             }
