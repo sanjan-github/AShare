@@ -199,7 +199,7 @@ public partial class MainWindow : Window
         {
             if (phoneConnection.IsConnected) await phoneConnection.StopStreamingAsync();
             if (wifiHost.IsConnected) await wifiHost.StopStreamingAsync();
-            await SetDisplayCountUnifiedAsync(0);
+            VirtualDisplayLocator.TryRevertToInternalDisplay();
             SettingsStatus.Text = "Virtual screen turned off.";
         }
         catch (Exception exception)
@@ -316,7 +316,13 @@ public partial class MainWindow : Window
 
         try
         {
-            await SetDisplayCountUnifiedAsync(1);
+            if (!VirtualDisplayLocator.HasVirtualDisplayAdapterOutput())
+            {
+                await SetDisplayCountUnifiedAsync(1);
+                await Task.Delay(500);
+            }
+
+            VirtualDisplayLocator.TryExtendDesktop();
             for (var attempt = 0; attempt < 20; attempt++)
             {
                 await Task.Delay(250);
@@ -324,6 +330,11 @@ public partial class MainWindow : Window
                 if (display is not null)
                 {
                     return (display, null);
+                }
+
+                if (attempt == 6)
+                {
+                    VirtualDisplayLocator.TryExtendDesktop();
                 }
             }
             return (null, "Windows did not attach the virtual screen in time. Try Settings → Repair display driver.");
@@ -403,17 +414,10 @@ public partial class MainWindow : Window
         await wifiHost.StopHostingAsync();
         if (wasStreaming)
         {
-            try
-            {
-                await SetDisplayCountUnifiedAsync(0);
-            }
-            catch (Exception)
-            {
-                // Ignore display cleanup errors on exit.
-            }
+            VirtualDisplayLocator.TryRevertToInternalDisplay();
         }
         closeAfterCleanup = true;
-        Close();
+        _ = Dispatcher.BeginInvoke(Close);
     }
 
     private static bool IsAdministrator()

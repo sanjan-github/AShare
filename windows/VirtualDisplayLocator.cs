@@ -21,6 +21,9 @@ internal static class VirtualDisplayLocator
     private const uint CdsUpdateRegistry = 0x00000001;
     private const uint CdsGlobal = 0x00000008;
     private const int DispChangeSuccessful = 0;
+    private const uint SdcTopologyInternal = 0x00000001;
+    private const uint SdcTopologyExtend = 0x00000004;
+    private const uint SdcApply = 0x00000080;
 
     /// <summary>
     /// Finds the active virtual display's physical bounds, or another non-primary display if present.
@@ -80,6 +83,43 @@ internal static class VirtualDisplayLocator
     }
 
     /// <summary>
+    /// Checks whether the virtual display adapter exists even if Windows has not extended onto it yet.
+    /// </summary>
+    public static bool HasVirtualDisplayAdapterOutput()
+    {
+        for (uint index = 0; ; index++)
+        {
+            var device = DISPLAY_DEVICE.Create();
+            if (!EnumDisplayDevices(null, index, ref device, 0))
+            {
+                return false;
+            }
+
+            if (device.DeviceString.Contains("Virtual Display", StringComparison.OrdinalIgnoreCase) ||
+                device.DeviceString.Contains("MttVDD", StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Asks Windows to extend the desktop onto connected displays without restarting the virtual monitor driver.
+    /// </summary>
+    public static bool TryExtendDesktop()
+    {
+        return SetDisplayConfig(0, IntPtr.Zero, 0, IntPtr.Zero, SdcApply | SdcTopologyExtend) == 0;
+    }
+
+    /// <summary>
+    /// Switches Windows back to the primary display only so windows do not stay off-screen.
+    /// </summary>
+    public static bool TryRevertToInternalDisplay()
+    {
+        return SetDisplayConfig(0, IntPtr.Zero, 0, IntPtr.Zero, SdcApply | SdcTopologyInternal) == 0;
+    }
+
+    /// <summary>
     /// Switches the virtual display to a supported target resolution and refresh rate.
     /// </summary>
     public static DisplayBounds TrySetPreferredMode(
@@ -124,6 +164,14 @@ internal static class VirtualDisplayLocator
 
         return current;
     }
+
+    [DllImport("user32.dll")]
+    private static extern int SetDisplayConfig(
+        uint numPathArrayElements,
+        IntPtr pathArray,
+        uint numModeInfoArrayElements,
+        IntPtr modeInfoArray,
+        uint flags);
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern int ChangeDisplaySettingsEx(
