@@ -74,7 +74,7 @@ internal sealed class H264ScreenStreamer : IDisposable
                     break;
                 }
 
-                var updated = VirtualDisplayLocator.FindVirtualDisplay();
+                var updated = VirtualDisplayLocator.FindVirtualOrMirroredDisplay();
                 if (updated is null)
                 {
                     break;
@@ -150,7 +150,7 @@ internal sealed class H264ScreenStreamer : IDisposable
 
                 if (frameIndex > 0 && frameIndex % fps == 0)
                 {
-                    var latest = VirtualDisplayLocator.FindVirtualDisplay();
+                    var latest = VirtualDisplayLocator.FindVirtualOrMirroredDisplay();
                     if (latest is null)
                     {
                         return false;
@@ -409,7 +409,6 @@ internal sealed class H264ScreenStreamer : IDisposable
         private const int MfETransformStreamChange = unchecked((int)0xC00D6D61);
 
         private static readonly Guid ClsidCmsH264EncoderMft = new("6ca50344-051a-4ded-9779-a43305165e35");
-        private static readonly Guid MftCategoryVideoEncoder = new("f79eac7d-e545-4387-bdee-d647d7bde42a");
         private static readonly Guid MfMediaTypeVideo = new("73646976-0000-0010-8000-00aa00389b71");
         private static readonly Guid MfVideoFormatH264 = new("34363248-0000-0010-8000-00aa00389b71");
         private static readonly Guid MfVideoFormatNv12 = new("3231564e-0000-0010-8000-00aa00389b71");
@@ -435,7 +434,8 @@ internal sealed class H264ScreenStreamer : IDisposable
             ThrowIfFailed(MFStartup(MfVersion, MfStartupNoSocket), "MFStartup");
             mfStarted = true;
 
-            transform = TryCreateHardwareEncoder(width, height, fps) ?? CreateSoftwareEncoder(width, height, fps);
+            // Use the synchronous Microsoft H.264 MFT; hardware MFTs require async event-driven D3D11 loops.
+            transform = CreateSoftwareEncoder(width, height, fps);
 
             ThrowIfFailed(transform.GetOutputStreamInfo(0, out var streamInfo), "GetOutputStreamInfo");
             providerAllocatesOutput = (streamInfo.dwFlags & MftOutputStreamProvidesSamples) != 0;
@@ -443,73 +443,6 @@ internal sealed class H264ScreenStreamer : IDisposable
 
             ThrowIfFailed(transform.ProcessMessage(MftMessageNotifyBeginStreaming, IntPtr.Zero), "BeginStreaming");
             ThrowIfFailed(transform.ProcessMessage(MftMessageNotifyStartOfStream, IntPtr.Zero), "StartOfStream");
-        }
-
-        private static IMFTransform? TryCreateHardwareEncoder(int width, int height, int fps)
-        {
-            var outputTypeInfo = new MFT_REGISTER_TYPE_INFO
-            {
-                guidMajorType = MfMediaTypeVideo,
-                guidSubtype = MfVideoFormatH264
-            };
-            const uint MftEnumFlagHardware = 0x00000004;
-            const uint MftEnumFlagSortAndFilter = 0x00000040;
-
-            var hr = MFTEnumEx(
-                MftCategoryVideoEncoder,
-                MftEnumFlagHardware | MftEnumFlagSortAndFilter,
-                IntPtr.Zero,
-                ref outputTypeInfo,
-                out var activatePtr,
-                out var count);
-
-            if (hr < 0 || activatePtr == IntPtr.Zero || count == 0)
-            {
-                return null;
-            }
-
-            try
-            {
-                var ptrSize = IntPtr.Size;
-                for (var i = 0; i < count; i++)
-                {
-                    var itemPtr = Marshal.ReadIntPtr(activatePtr, i * ptrSize);
-                    if (itemPtr == IntPtr.Zero) continue;
-                    var activate = (IMFActivate)Marshal.GetObjectForIUnknown(itemPtr);
-                    try
-                    {
-                        if (activate.ActivateObject(typeof(IMFTransform).GUID, out var obj) >= 0 &&
-                            obj is IMFTransform hwTransform)
-                        {
-                            try
-                            {
-                                ConfigureEncoder(hwTransform, width, height, fps);
-                                return hwTransform;
-                            }
-                            catch (COMException)
-                            {
-                                Marshal.ReleaseComObject(hwTransform);
-                            }
-                        }
-                    }
-                    finally
-                    {
-                        Marshal.ReleaseComObject(activate);
-                    }
-                }
-            }
-            finally
-            {
-                var ptrSize = IntPtr.Size;
-                for (var i = 0; i < count; i++)
-                {
-                    var itemPtr = Marshal.ReadIntPtr(activatePtr, i * ptrSize);
-                    if (itemPtr != IntPtr.Zero) Marshal.Release(itemPtr);
-                }
-                Marshal.FreeCoTaskMem(activatePtr);
-            }
-
-            return null;
         }
 
         private static IMFTransform CreateSoftwareEncoder(int width, int height, int fps)
@@ -730,63 +663,6 @@ internal sealed class H264ScreenStreamer : IDisposable
 
         [DllImport("mfplat.dll")]
         private static extern int MFCreateMemoryBuffer(uint cbMaxLength, out IMFMediaBuffer ppBuffer);
-
-        [DllImport("mfplat.dll")]
-        private static extern int MFTEnumEx(
-            Guid guidCategory,
-            uint flags,
-            IntPtr pInputType,
-            ref MFT_REGISTER_TYPE_INFO pOutputType,
-            out IntPtr pppMFTActivate,
-            out uint pnumMFTActivate);
-
-        [StructLayout(LayoutKind.Sequential)]
-        private struct MFT_REGISTER_TYPE_INFO
-        {
-            public Guid guidMajorType;
-            public Guid guidSubtype;
-        }
-
-        [ComImport, Guid("7fee9e9a-4a89-47a6-899c-b6a53a70fb67"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-        private interface IMFActivate
-        {
-            void GetItem([In] ref Guid guidKey, IntPtr pValue);
-            void GetItemType([In] ref Guid guidKey, out uint pType);
-            void CompareItem([In] ref Guid guidKey, IntPtr Value, out bool pbResult);
-            void Compare(IntPtr pTheirs, uint MatchType, out bool pbResult);
-            void GetUINT32([In] ref Guid guidKey, out uint punValue);
-            void GetUINT64([In] ref Guid guidKey, out ulong punValue);
-            void GetDouble([In] ref Guid guidKey, out double pfValue);
-            void GetGUID([In] ref Guid guidKey, out Guid pguidValue);
-            void GetStringLength([In] ref Guid guidKey, out uint pcchLength);
-            void GetString([In] ref Guid guidKey, IntPtr pwszValue, uint cchBufSize, out uint pcchLength);
-            void GetAllocatedString([In] ref Guid guidKey, out IntPtr ppwszValue, out uint pcchLength);
-            void GetBlobSize([In] ref Guid guidKey, out uint pcbBlobSize);
-            void GetBlob([In] ref Guid guidKey, IntPtr pBuf, uint cbBufSize, out uint pcbBlobSize);
-            void GetAllocatedBlob([In] ref Guid guidKey, out IntPtr ppBuf, out uint pcbSize);
-            void GetUnknown([In] ref Guid guidKey, [In] ref Guid riid, out IntPtr ppv);
-            void SetItem([In] ref Guid guidKey, IntPtr Value);
-            void DeleteItem([In] ref Guid guidKey);
-            void DeleteAllItems();
-            void SetUINT32([In] ref Guid guidKey, uint unValue);
-            void SetUINT64([In] ref Guid guidKey, ulong unValue);
-            void SetDouble([In] ref Guid guidKey, double fValue);
-            void SetGUID([In] ref Guid guidKey, [In] ref Guid guidValue);
-            void SetString([In] ref Guid guidKey, [MarshalAs(UnmanagedType.LPWStr)] string wszValue);
-            void SetBlob([In] ref Guid guidKey, IntPtr pBuf, uint cbBufSize);
-            void SetUnknown([In] ref Guid guidKey, [MarshalAs(UnmanagedType.IUnknown)] object pUnknown);
-            void LockStore();
-            void UnlockStore();
-            void GetCount(out uint pcItems);
-            void GetItemByIndex(uint unIndex, out Guid pguidKey, IntPtr pValue);
-            void CopyAllItems(IntPtr pDest);
-            [PreserveSig]
-            int ActivateObject([In] ref Guid riid, [MarshalAs(UnmanagedType.IUnknown)] out object ppv);
-            [PreserveSig]
-            int ShutdownObject();
-            [PreserveSig]
-            int DetachObject();
-        }
 
         [StructLayout(LayoutKind.Sequential)]
         private struct MFT_OUTPUT_STREAM_INFO

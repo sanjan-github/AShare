@@ -368,7 +368,11 @@ public partial class MainWindow : Window
         await phoneConnection.StartStreamingAsync(
             activeDisplay,
             GetSelectedAudioMode(),
-            errorMessage => Dispatcher.BeginInvoke(() => PhoneStatus.Text = $"Streaming stopped: {errorMessage}"),
+            errorMessage => Dispatcher.BeginInvoke(() =>
+            {
+                PhoneStatus.Text = $"Streaming stopped: {errorMessage}";
+                MainStatus.Text = $"Streaming stopped: {errorMessage}";
+            }),
             updated => Dispatcher.BeginInvoke(() =>
                 PhoneStatus.Text = $"Streaming {updated.Width}×{updated.Height} @ {updated.RefreshRate} fps over USB."));
         PhoneStatus.Text = $"Streaming {activeDisplay.Width}×{activeDisplay.Height} @ {activeDisplay.RefreshRate} fps over USB.";
@@ -394,7 +398,11 @@ public partial class MainWindow : Window
         await wifiHost.StartStreamingAsync(
             activeDisplay,
             GetSelectedAudioMode(),
-            errorMessage => Dispatcher.BeginInvoke(() => WifiStatus.Text = $"Wi-Fi streaming stopped: {errorMessage}"),
+            errorMessage => Dispatcher.BeginInvoke(() =>
+            {
+                WifiStatus.Text = $"Wi-Fi streaming stopped: {errorMessage}";
+                MainStatus.Text = $"Wi-Fi streaming stopped: {errorMessage}";
+            }),
             updated => Dispatcher.BeginInvoke(() =>
                 WifiStatus.Text = $"Streaming {updated.Width}×{updated.Height} @ {updated.RefreshRate} fps over Wi-Fi."));
         WifiStatus.Text = $"Streaming {activeDisplay.Width}×{activeDisplay.Height} @ {activeDisplay.RefreshRate} fps over Wi-Fi.";

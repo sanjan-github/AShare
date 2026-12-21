@@ -83,6 +83,46 @@ internal static class VirtualDisplayLocator
     }
 
     /// <summary>
+    /// Returns the virtual display when extended or second-screen-only, or the primary display when mirrored (Duplicate).
+    /// </summary>
+    public static DisplayBounds? FindVirtualOrMirroredDisplay()
+    {
+        var virtualDisplay = FindVirtualDisplay();
+        if (virtualDisplay is not null || !HasVirtualDisplayAdapterOutput())
+        {
+            return virtualDisplay;
+        }
+
+        for (uint index = 0; ; index++)
+        {
+            var device = DISPLAY_DEVICE.Create();
+            if (!EnumDisplayDevices(null, index, ref device, 0))
+            {
+                break;
+            }
+
+            if ((device.StateFlags & DisplayDeviceAttachedToDesktop) == 0)
+            {
+                continue;
+            }
+
+            var mode = DEVMODE.Create();
+            if (!EnumDisplaySettingsEx(device.DeviceName, EnumCurrentSettings, ref mode, 0))
+            {
+                continue;
+            }
+
+            var width = mode.dmPelsWidth & ~1;
+            var height = mode.dmPelsHeight & ~1;
+            if (width <= 0 || height <= 0) continue;
+            var fps = mode.dmDisplayFrequency is >= 15 and <= 120 ? mode.dmDisplayFrequency : 60;
+            return new DisplayBounds(device.DeviceName, mode.dmPositionX, mode.dmPositionY, width, height, fps);
+        }
+
+        return null;
+    }
+
+    /// <summary>
     /// Checks whether the virtual display adapter exists even if Windows has not extended onto it yet.
     /// </summary>
     public static bool HasVirtualDisplayAdapterOutput()
