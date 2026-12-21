@@ -1,0 +1,15 @@
+# Local build tools and caches
+.dotnet/
+.dotnet-home/
+.dotnet-install.ps1
+android/.gradle-cache/
+android/.gradle/
+android/local.properties
+windows/bin/
+windows/obj/
+
+# IDE files
+.idea/
+.vs/
+*.user
+*.suo

@@ -1,0 +1,14 @@
+<Window x:Class="AShare.Windows.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="AShare" Height="420" Width="640"
+        MinHeight="320" MinWidth="480"
+        WindowStartupLocation="CenterScreen">
+  <Grid Background="#F5F8F8">
+    <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Width="420">
+      <TextBlock Text="AShare" FontSize="32" FontWeight="SemiBold" Foreground="#123C3A"/>
+      <TextBlock Text="Windows starter app" Margin="0,8,0,24" FontSize="16" Foreground="#465B5A"/>
+      <TextBlock Text="Phase 1 setup is in progress." FontSize="14" Foreground="#465B5A"/>
+    </StackPanel>
+  </Grid>
+</Window>
