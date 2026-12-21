@@ -94,6 +94,7 @@ class MainActivity : ComponentActivity() {
   private var promptedWifiOnLaunch = false
 
   private var connectionStatus by mutableStateOf("Waiting for USB connection")
+  private var usbDebugState by mutableStateOf<UsbDebuggingState?>(null)
   private var audioToPhone by mutableStateOf(true)
   private var wifiEnabled by mutableStateOf(true)
   private var wifiStatus by mutableStateOf("Turn on Wi-Fi pairing on Windows, then scan for your laptop.")
@@ -256,11 +257,38 @@ class MainActivity : ComponentActivity() {
                   Text("USB connection", style = MaterialTheme.typography.titleSmall)
                   Spacer(Modifier.height(4.dp))
                   Text(connectionStatus, style = MaterialTheme.typography.bodyMedium)
-                  Text(
-                    "Plug in USB with debugging on, then click Connect phone on Windows.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                  )
+                  val debug = usbDebugState
+                  if (debug != null && (!debug.developerOptionsEnabled || !debug.usbDebuggingEnabled)) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                      if (!debug.developerOptionsEnabled) {
+                        "Developer options & USB debugging are off (${debug.brandLabel}):"
+                      } else {
+                        "USB debugging is off (${debug.brandLabel}):"
+                      },
+                      style = MaterialTheme.typography.labelMedium,
+                      color = MaterialTheme.colorScheme.error
+                    )
+                    debug.steps.forEachIndexed { idx, step ->
+                      Text("${idx + 1}. $step", style = MaterialTheme.typography.bodySmall)
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    if (debug.developerOptionsEnabled) {
+                      Button(onClick = { UsbDebuggingHelper.openDeveloperOptions(this@MainActivity) }) {
+                        Text("Open Developer options")
+                      }
+                    } else {
+                      Button(onClick = { UsbDebuggingHelper.openAboutPhone(this@MainActivity) }) {
+                        Text("Open About phone")
+                      }
+                    }
+                  } else {
+                    Text(
+                      "USB debugging is on. Plug in USB, then click Connect phone on Windows.",
+                      style = MaterialTheme.typography.bodySmall,
+                      color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                  }
                 }
               }
 
@@ -447,6 +475,7 @@ class MainActivity : ComponentActivity() {
 
   private fun refreshWifiState() {
     wifiEnabled = WifiClient.isWifiEnabled(this)
+    usbDebugState = UsbDebuggingHelper.inspect(this)
   }
 
   private fun discoverLaptops() {
