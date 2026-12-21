@@ -17,7 +17,7 @@
 - [x] Add AShare-managed setup for the signed x64 driver. It verifies the release SHA-256 and asks Windows for administrator approval.
 - [x] Check the exact `Root\MttVDD` hardware ID before setup; skip setup when an existing virtual display device is found.
 - [x] Build the Windows app with no warnings or errors; check setup script syntax and PowerShell 5.1 embedded C# compilation.
-- [x] Fix pipe health check to accept the driver's `PONG` reply followed by its heartbeat log line.
+- [x] Fix pipe health check to find `PONG` inside the driver's streamed log reply and show reply details on failure.
 - [ ] Confirm one screen on/off behavior on Windows with the signed driver; owner removed the duplicate virtual display device, but screen controls still need verification after this fix.
 - [ ] Implement USB phone streaming; the Android app is still an empty starter screen.
 

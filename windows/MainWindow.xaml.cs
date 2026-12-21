@@ -132,19 +132,16 @@ public partial class MainWindow : Window
         string? connectionError = null;
         try
         {
-            if (await driver.IsAvailableAsync())
-            {
-                DriverStatus.Text = statusMessage ?? "Driver is ready. Add one virtual screen when you need it.";
-                InstallDriverButton.IsEnabled = false;
-                InstallDriverButton.Visibility = Visibility.Collapsed;
-                DriverHelp.Visibility = Visibility.Collapsed;
-                AdministratorButton.Visibility = Visibility.Collapsed;
-                RetryDriverButton.Visibility = Visibility.Collapsed;
-                AddDisplayButton.IsEnabled = true;
-                RemoveDisplayButton.IsEnabled = true;
-                return;
-            }
-            connectionError = "The driver pipe replied with an unexpected status.";
+            await driver.EnsureAvailableAsync();
+            DriverStatus.Text = statusMessage ?? "Driver is ready. Add one virtual screen when you need it.";
+            InstallDriverButton.IsEnabled = false;
+            InstallDriverButton.Visibility = Visibility.Collapsed;
+            DriverHelp.Visibility = Visibility.Collapsed;
+            AdministratorButton.Visibility = Visibility.Collapsed;
+            RetryDriverButton.Visibility = Visibility.Collapsed;
+            AddDisplayButton.IsEnabled = true;
+            RemoveDisplayButton.IsEnabled = true;
+            return;
         }
         catch (Exception exception) when (exception is IOException or TimeoutException or UnauthorizedAccessException or OperationCanceledException)
         {

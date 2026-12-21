@@ -9,10 +9,18 @@ internal sealed class VirtualDisplayDriverClient
     private const string PipeName = "MTTVirtualDisplayPipe";
     private readonly SemaphoreSlim commandLock = new(1, 1);
 
-    public async Task<bool> IsAvailableAsync()
+    public async Task EnsureAvailableAsync()
     {
         var response = await SendCommandAsync("PING", TimeSpan.FromSeconds(3));
-        return response.TrimStart().StartsWith("PONG", StringComparison.OrdinalIgnoreCase);
+        if (response.Contains("PONG", StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        var details = response.Trim();
+        throw new IOException(details.Length == 0
+            ? "The driver pipe closed without a response."
+            : $"The driver pipe did not return PONG. Reply: {details}");
     }
 
     public async Task SetDisplayCountAsync(int count)
