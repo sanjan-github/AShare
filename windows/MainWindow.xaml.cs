@@ -10,6 +10,7 @@ public partial class MainWindow : Window
 {
     private readonly VirtualDisplayDriverClient driver = new();
     private readonly VirtualDisplayDriverInstaller driverInstaller = new();
+    private readonly VirtualAudioDriverInstaller audioDriverInstaller = new();
     private readonly UsbPhoneConnection phoneConnection = new();
     private readonly WifiPhoneHost wifiHost = new();
     private bool closeAfterPhoneDisconnect;
@@ -32,14 +33,15 @@ public partial class MainWindow : Window
         {
             WifiStatus.Text = status;
         });
-        phoneConnection.AudioRouteChanged += enabled => Dispatcher.BeginInvoke(() => SyncAudioRouteRadio(enabled));
-        wifiHost.AudioRouteChanged += enabled => Dispatcher.BeginInvoke(() => SyncAudioRouteRadio(enabled));
+        phoneConnection.AudioRouteChanged += mode => Dispatcher.BeginInvoke(() => SyncAudioRouteRadio(mode));
+        wifiHost.AudioRouteChanged += mode => Dispatcher.BeginInvoke(() => SyncAudioRouteRadio(mode));
         Closing += MainWindow_Closing;
     }
 
     private async void MainWindow_Loaded(object sender, RoutedEventArgs e)
     {
         await RefreshDriverStatusAsync();
+        await RefreshAudioDriverStatusAsync();
     }
 
     private async void AddDisplayButton_Click(object sender, RoutedEventArgs e)
@@ -95,6 +97,14 @@ public partial class MainWindow : Window
         e.Cancel = true;
         await phoneConnection.DisconnectAsync();
         await wifiHost.StopHostingAsync();
+        try
+        {
+            await driver.SetDisplayCountAsync(0);
+        }
+        catch (Exception)
+        {
+            // Ignore driver errors during app exit.
+        }
         closeAfterPhoneDisconnect = true;
         Close();
     }
@@ -197,17 +207,21 @@ public partial class MainWindow : Window
     }
 
     private int GetSelectedFps() => Fps120Radio?.IsChecked == true ? 120 : 60;
-    private bool IsAudioToPhoneSelected() => AudioLaptopRadio?.IsChecked != true;
+    private byte GetSelectedAudioMode() => AudioPhoneOnlyRadio?.IsChecked == true ? (byte)2 : AudioLaptopRadio?.IsChecked == true ? (byte)1 : (byte)0;
 
-    private void SyncAudioRouteRadio(bool enableAudioToPhone)
+    private void SyncAudioRouteRadio(byte mode)
     {
-        if (enableAudioToPhone)
+        switch (mode)
         {
-            AudioPhoneRadio.IsChecked = true;
-        }
-        else
-        {
-            AudioLaptopRadio.IsChecked = true;
+            case 2:
+                AudioPhoneOnlyRadio.IsChecked = true;
+                break;
+            case 1:
+                AudioLaptopRadio.IsChecked = true;
+                break;
+            default:
+                AudioPhoneRadio.IsChecked = true;
+                break;
         }
     }
 
@@ -218,9 +232,45 @@ public partial class MainWindow : Window
             return;
         }
 
-        var enableAudio = IsAudioToPhoneSelected();
-        await phoneConnection.SetAudioToPhoneAsync(enableAudio);
-        await wifiHost.SetAudioToPhoneAsync(enableAudio);
+        var mode = GetSelectedAudioMode();
+        if (mode == 2)
+        {
+            await RefreshAudioDriverStatusAsync();
+        }
+        await phoneConnection.SetAudioRouteModeAsync(mode);
+        await wifiHost.SetAudioRouteModeAsync(mode);
+    }
+
+    private async Task RefreshAudioDriverStatusAsync()
+    {
+        try
+        {
+            var installed = await audioDriverInstaller.IsInstalledAsync();
+            AudioDriverPanel.Visibility = installed ? Visibility.Collapsed : Visibility.Visible;
+        }
+        catch (Exception)
+        {
+            AudioDriverPanel.Visibility = Visibility.Visible;
+        }
+    }
+
+    private async void InstallAudioDriverButton_Click(object sender, RoutedEventArgs e)
+    {
+        InstallAudioDriverButton.IsEnabled = false;
+        try
+        {
+            await audioDriverInstaller.InstallAsync(msg => AudioDriverStatus.Text = msg);
+            AudioDriverStatus.Text = "Audio driver installed. Select Virtual Audio Driver in Windows Sound output for silent laptop speakers.";
+            await RefreshAudioDriverStatusAsync();
+        }
+        catch (Exception exception)
+        {
+            AudioDriverStatus.Text = $"Audio driver setup failed: {exception.Message}";
+        }
+        finally
+        {
+            InstallAudioDriverButton.IsEnabled = true;
+        }
     }
 
     private void FrameRateRadio_Checked(object sender, RoutedEventArgs e)
@@ -280,10 +330,10 @@ public partial class MainWindow : Window
 
     private async Task TryStartWifiStreamingIfDisplayActiveAsync()
     {
-        var display = VirtualDisplayLocator.FindVirtualDisplay();
+        var display = await EnsureVirtualDisplayActiveAsync();
         if (display is null)
         {
-            WifiStatus.Text = "Phone connected over Wi-Fi. Turn on the virtual screen to start streaming.";
+            WifiStatus.Text = "Phone connected over Wi-Fi, but virtual screen is off. Click Restart AShare as administrator, then Turn screen on.";
             return;
         }
 
@@ -296,19 +346,40 @@ public partial class MainWindow : Window
 
         await wifiHost.StartStreamingAsync(
             activeDisplay,
-            IsAudioToPhoneSelected(),
+            GetSelectedAudioMode(),
             error => Dispatcher.BeginInvoke(() => WifiStatus.Text = $"Wi-Fi streaming stopped: {error}"),
             updated => Dispatcher.BeginInvoke(() =>
                 WifiStatus.Text = $"Streaming virtual screen ({updated.Width}×{updated.Height} @ {updated.RefreshRate} fps) over Wi-Fi."));
         WifiStatus.Text = $"Streaming virtual screen ({activeDisplay.Width}×{activeDisplay.Height} @ {activeDisplay.RefreshRate} fps) over Wi-Fi.";
     }
 
-    private async Task TryStartStreamingIfDisplayActiveAsync()
+    private async Task<DisplayBounds?> EnsureVirtualDisplayActiveAsync()
     {
         var display = VirtualDisplayLocator.FindVirtualDisplay();
+        if (display is not null)
+        {
+            return display;
+        }
+
+        try
+        {
+            await driver.SetDisplayCountAsync(1);
+            await Task.Delay(700);
+            await RefreshDriverStatusAsync("Virtual screen is on. Arrange it in Windows Display settings.");
+            return VirtualDisplayLocator.FindVirtualDisplay();
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
+
+    private async Task TryStartStreamingIfDisplayActiveAsync()
+    {
+        var display = await EnsureVirtualDisplayActiveAsync();
         if (display is null)
         {
-            PhoneStatus.Text = "Phone connected over USB. Turn on the virtual screen to start streaming.";
+            PhoneStatus.Text = "Phone connected, but virtual screen is off. Click Restart AShare as administrator, then Turn screen on.";
             return;
         }
 
@@ -320,7 +391,7 @@ public partial class MainWindow : Window
         }
         await phoneConnection.StartStreamingAsync(
             activeDisplay,
-            IsAudioToPhoneSelected(),
+            GetSelectedAudioMode(),
             error => Dispatcher.BeginInvoke(() => PhoneStatus.Text = $"Streaming stopped: {error}"),
             updated => Dispatcher.BeginInvoke(() =>
                 PhoneStatus.Text = $"Streaming virtual screen ({updated.Width}×{updated.Height} @ {updated.RefreshRate} fps) over USB."));

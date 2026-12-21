@@ -10,6 +10,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Content Include="InstallVirtualDisplayDriver.ps1" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="InstallVirtualAudioDriver.ps1" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="tools\platform-tools\**\*" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

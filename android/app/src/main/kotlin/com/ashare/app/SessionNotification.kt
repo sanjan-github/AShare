@@ -16,7 +16,7 @@ internal object SessionNotification {
   const val ACTION_TOGGLE_AUDIO = "com.ashare.app.ACTION_TOGGLE_AUDIO"
   const val ACTION_DISCONNECT = "com.ashare.app.ACTION_DISCONNECT"
 
-  fun show(context: Context, transport: String, audioToPhone: Boolean) {
+  fun show(context: Context, transport: String, audioMode: Int) {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
       context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
     ) {
@@ -54,7 +54,11 @@ internal object SessionNotification {
       PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
     )
 
-    val audioLabel = if (audioToPhone) "Phone + Laptop" else "Laptop only"
+    val audioLabel = when (audioMode) {
+      2 -> "Phone only"
+      1 -> "Laptop only"
+      else -> "Phone + Laptop"
+    }
     val notification = Notification.Builder(context, CHANNEL_ID)
       .setSmallIcon(android.R.drawable.ic_media_play)
       .setContentTitle("AShare • Connected ($transport)")

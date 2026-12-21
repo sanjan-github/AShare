@@ -95,7 +95,7 @@ class MainActivity : ComponentActivity() {
 
   private var connectionStatus by mutableStateOf("Waiting for USB connection")
   private var usbDebugState by mutableStateOf<UsbDebuggingState?>(null)
-  private var audioToPhone by mutableStateOf(true)
+  private var audioMode by mutableStateOf(0) // 0 = Phone + Laptop, 1 = Laptop only, 2 = Phone only
   private var wifiEnabled by mutableStateOf(true)
   private var wifiStatus by mutableStateOf("Turn on Wi-Fi pairing on Windows, then scan for your laptop.")
   private var discoveredHosts by mutableStateOf<List<DiscoveredHost>>(emptyList())
@@ -112,7 +112,7 @@ class MainActivity : ComponentActivity() {
   private val notificationPermissionLauncher =
     registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
       if (granted && sessionSocket != null) {
-        SessionNotification.show(this, activeTransport, audioToPhone)
+        SessionNotification.show(this, activeTransport, audioMode)
       }
     }
 
@@ -392,16 +392,22 @@ class MainActivity : ComponentActivity() {
               Text("Audio output", style = MaterialTheme.typography.titleMedium)
               Spacer(Modifier.height(6.dp))
               Row(modifier = Modifier.fillMaxWidth()) {
-                if (audioToPhone) {
-                  Button(onClick = { setAudioRouteFromPhone(true) }) { Text("Phone + Laptop") }
+                if (audioMode == 2) {
+                  Button(onClick = { setAudioRouteFromPhone(2) }) { Text("Phone only") }
                 } else {
-                  OutlinedButton(onClick = { setAudioRouteFromPhone(true) }) { Text("Phone + Laptop") }
+                  OutlinedButton(onClick = { setAudioRouteFromPhone(2) }) { Text("Phone only") }
                 }
-                Spacer(Modifier.width(10.dp))
-                if (!audioToPhone) {
-                  Button(onClick = { setAudioRouteFromPhone(false) }) { Text("Laptop only") }
+                Spacer(Modifier.width(8.dp))
+                if (audioMode == 0) {
+                  Button(onClick = { setAudioRouteFromPhone(0) }) { Text("Phone + Laptop") }
                 } else {
-                  OutlinedButton(onClick = { setAudioRouteFromPhone(false) }) { Text("Laptop only") }
+                  OutlinedButton(onClick = { setAudioRouteFromPhone(0) }) { Text("Phone + Laptop") }
+                }
+                Spacer(Modifier.width(8.dp))
+                if (audioMode == 1) {
+                  Button(onClick = { setAudioRouteFromPhone(1) }) { Text("Laptop only") }
+                } else {
+                  OutlinedButton(onClick = { setAudioRouteFromPhone(1) }) { Text("Laptop only") }
                 }
               }
             }
@@ -679,17 +685,22 @@ class MainActivity : ComponentActivity() {
   }
 
   private fun toggleAudioRouteFromPhone() {
-    setAudioRouteFromPhone(!audioToPhone)
+    val nextMode = when (audioMode) {
+      2 -> 0
+      0 -> 1
+      else -> 2
+    }
+    setAudioRouteFromPhone(nextMode)
   }
 
-  private fun setAudioRouteFromPhone(enable: Boolean) {
-    audioToPhone = enable
-    if (!enable) {
+  private fun setAudioRouteFromPhone(mode: Int) {
+    audioMode = mode
+    if (mode == 1) {
       audioPlayer.reset()
     }
     if (sessionSocket != null) {
-      SessionNotification.show(this, activeTransport, enable)
-      sendBinaryFrame(FRAME_TYPE_AUDIO_ROUTE, byteArrayOf(if (enable) 0 else 1))
+      SessionNotification.show(this, activeTransport, mode)
+      sendBinaryFrame(FRAME_TYPE_AUDIO_ROUTE, byteArrayOf(mode.toByte()))
     }
   }
 
@@ -734,7 +745,7 @@ class MainActivity : ComponentActivity() {
   private fun runBinarySessionLoop(socket: Socket, input: InputStream, output: DataOutputStream, transport: String) {
     activeTransport = transport
     sessionOutput = output
-    SessionNotification.show(this, transport, audioToPhone)
+    SessionNotification.show(this, transport, audioMode)
     var pingScheduler: ScheduledExecutorService? = null
     try {
       pingScheduler = Executors.newSingleThreadScheduledExecutor()
@@ -788,7 +799,7 @@ class MainActivity : ComponentActivity() {
             }
           }
           FRAME_TYPE_AUDIO_CONFIG -> {
-            if (payload.size >= 12 && audioToPhone) {
+            if (payload.size >= 12 && audioMode != 1) {
               val buffer = ByteBuffer.wrap(payload).order(ByteOrder.BIG_ENDIAN)
               val sampleRate = buffer.int
               val channels = buffer.int
@@ -797,17 +808,17 @@ class MainActivity : ComponentActivity() {
             }
           }
           FRAME_TYPE_AUDIO_PCM -> {
-            if (payload.isNotEmpty() && audioToPhone) {
+            if (payload.isNotEmpty() && audioMode != 1) {
               audioPlayer.enqueuePcm(payload)
             }
           }
           FRAME_TYPE_AUDIO_ROUTE -> {
             if (payload.isNotEmpty()) {
-              val enable = payload[0].toInt() == 0
+              val mode = payload[0].toInt() and 0xFF
               runOnUiThread {
-                audioToPhone = enable
-                if (!enable) audioPlayer.reset()
-                SessionNotification.show(this, activeTransport, enable)
+                audioMode = mode
+                if (mode == 1) audioPlayer.reset()
+                SessionNotification.show(this, activeTransport, mode)
               }
             }
           }

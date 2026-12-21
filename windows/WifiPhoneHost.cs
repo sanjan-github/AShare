@@ -43,7 +43,7 @@ internal sealed class WifiPhoneHost
 
     public event Action? ClientConnected;
     public event Action<string>? StatusChanged;
-    public event Action<bool>? AudioRouteChanged;
+    public event Action<byte>? AudioRouteChanged;
 
     public bool IsHosting => listener is not null;
     public bool IsConnected => activeStream is not null;
@@ -92,7 +92,7 @@ internal sealed class WifiPhoneHost
 
     public async Task StartStreamingAsync(
         DisplayBounds display,
-        bool enableAudioToPhone,
+        byte audioMode,
         Action<string> onStreamError,
         Action<DisplayBounds>? onModeChanged = null)
     {
@@ -118,10 +118,10 @@ internal sealed class WifiPhoneHost
             streamer = newStreamer;
             newStreamer.Start(onStreamError);
 
-            await SendAudioRouteCoreAsync(enableAudioToPhone, CancellationToken.None);
-            if (enableAudioToPhone)
+            await SendAudioRouteCoreAsync(audioMode, CancellationToken.None);
+            if (audioMode != 1)
             {
-                var newAudio = new WasapiAudioStreamer(SendFrameAsync);
+                var newAudio = new WasapiAudioStreamer(SendFrameAsync, preferVirtualAudioDevice: audioMode == 2);
                 audioStreamer = newAudio;
                 newAudio.Start();
             }
@@ -132,7 +132,7 @@ internal sealed class WifiPhoneHost
         }
     }
 
-    public async Task SetAudioToPhoneAsync(bool enableAudioToPhone)
+    public async Task SetAudioRouteModeAsync(byte audioMode)
     {
         await stateLock.WaitAsync();
         try
@@ -142,7 +142,7 @@ internal sealed class WifiPhoneHost
                 return;
             }
 
-            await ApplyAudioRouteCoreAsync(enableAudioToPhone, notifyPhone: true);
+            await ApplyAudioRouteCoreAsync(audioMode, notifyPhone: true);
         }
         finally
         {
@@ -150,7 +150,7 @@ internal sealed class WifiPhoneHost
         }
     }
 
-    private async Task ApplyAudioRouteCoreAsync(bool enableAudioToPhone, bool notifyPhone)
+    private async Task ApplyAudioRouteCoreAsync(byte audioMode, bool notifyPhone)
     {
         var activeAudio = audioStreamer;
         audioStreamer = null;
@@ -162,21 +162,20 @@ internal sealed class WifiPhoneHost
 
         if (notifyPhone && activeStream is not null)
         {
-            await SendAudioRouteCoreAsync(enableAudioToPhone, CancellationToken.None);
+            await SendAudioRouteCoreAsync(audioMode, CancellationToken.None);
         }
 
-        if (enableAudioToPhone && activeStream is not null && activeDisplay is not null)
+        if (audioMode != 1 && activeStream is not null && activeDisplay is not null)
         {
-            var newAudio = new WasapiAudioStreamer(SendFrameAsync);
+            var newAudio = new WasapiAudioStreamer(SendFrameAsync, preferVirtualAudioDevice: audioMode == 2);
             audioStreamer = newAudio;
             newAudio.Start();
         }
     }
 
-    private Task SendAudioRouteCoreAsync(bool enableAudioToPhone, CancellationToken token)
+    private Task SendAudioRouteCoreAsync(byte audioMode, CancellationToken token)
     {
-        var mode = enableAudioToPhone ? (byte)0 : (byte)1;
-        return SendFrameAsync(UsbPhoneConnection.FrameTypeAudioRoute, [mode], token);
+        return SendFrameAsync(UsbPhoneConnection.FrameTypeAudioRoute, [audioMode], token);
     }
 
     public async Task StopStreamingAsync()
@@ -315,20 +314,20 @@ internal sealed class WifiPhoneHost
                 }
                 else if (frameType == UsbPhoneConnection.FrameTypeAudioRoute && payload is { Length: >= 1 })
                 {
-                    var enableAudio = payload[0] == 0;
+                    var mode = payload[0];
                     await stateLock.WaitAsync(token);
                     try
                     {
                         if (ReferenceEquals(activeClient, client))
                         {
-                            await ApplyAudioRouteCoreAsync(enableAudio, notifyPhone: false);
+                            await ApplyAudioRouteCoreAsync(mode, notifyPhone: false);
                         }
                     }
                     finally
                     {
                         stateLock.Release();
                     }
-                    AudioRouteChanged?.Invoke(enableAudio);
+                    AudioRouteChanged?.Invoke(mode);
                 }
                 else if (frameType == UsbPhoneConnection.FrameTypeDisconnect)
                 {

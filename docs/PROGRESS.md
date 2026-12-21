@@ -50,7 +50,10 @@
 - [x] Add ongoing Android session notification (`SessionNotification`) showing active transport and audio output with **Switch audio** and **Disconnect** actions.
 - [x] Highlight the selected laptop card in Android **Find laptop** list.
 - [x] Add in-app QR code scanner (`zxing-android-embedded`, Apache 2.0) and remove manual IP entry on Android; **Connect over Wi-Fi** now auto-discovers the laptop using only the 6-digit code.
-- [ ] Confirm touch input, audio routing, ongoing notification, and in-app QR scanner on-device.
+- [x] Add Developer options & USB debugging detection with brand-specific guides (`UsbDebuggingHelper`).
+- [x] Auto-enable the virtual display on connect and turn it off on app exit (`MainWindow.xaml.cs`).
+- [x] Add **Phone only** audio mode with in-app setup for the signed MIT-licensed `VirtualDrivers/Virtual-Audio-Driver` (`25.7.14`), synced with Windows and Android's ongoing notification.
+- [ ] Confirm touch input, audio routing (**Phone only** / **Phone + Laptop** / **Laptop only**), ongoing notification, and in-app QR scanner on-device.
 
 ## Blockers
 
