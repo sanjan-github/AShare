@@ -1,6 +1,6 @@
 # Progress
 
-## Current phase: 8 — Control Phone mode (or Phase 7 — Installer)
+## Current phase: 7 — UI Design Polish, Installer & Signed APK (v1.0)
 
 - [x] Create repository and project documentation.
 - [x] Create Android Compose starter app.
@@ -61,11 +61,12 @@
 - [x] Add `ScrcpyInstaller` for on-demand SHA-256 verified `Genymobile/scrcpy` `v5.1` setup into `%LocalAppData%\AShare\scrcpy\v5.1`.
 - [x] Add `ScrcpyController` supporting Mirror + Control (`--keyboard=uhid --mouse=uhid`) and Mouse & Keyboard only (`--no-video --no-audio --keyboard=uhid --mouse=uhid`), friendly Xiaomi/ADB error translation, and clean exit cleanup.
 - [x] Add the **Control your phone** card, `Alt` mouse-release tip, and collapsible **Wireless debugging** UI (with public Wi-Fi warning) to `MainWindow`, plus `THIRD_PARTY_NOTICES.md` attribution.
-- [ ] Confirm Control Phone mode (Mirror + Control, Mouse & Keyboard only, `Alt` mouse release, Stop cleanup, and USB / Wireless debugging) on the owner's phone.
+- [x] Confirm Control Phone mode (Mirror + Control, Mouse & Keyboard only, `Alt` mouse release, Stop cleanup, and USB / Wireless debugging) on the owner's phone. Owner confirmed it works very well.
 
 ## Blockers
 
-- Phase 8 (**Control Phone mode** via `scrcpy` v5.1 UHID) is built for Windows (`0 Warning(s), 0 Error(s)`); awaiting on-device verification on `SM_M346B` before moving to Phase 7 (Windows installer + signed APK + final UI polish).
+- Phase 8 (**Control Phone mode** via `scrcpy` v5.1 UHID) is confirmed working.
+- Next: Phase 7 (Impeccable UI design polish with 60:30:10 palette, Golden Ratio spacing/typography, Light/Dark/System/AMOLED themes, Windows installer, signed APK, and docs). Future phases: Phase 9 (Music share) and Phase 10 (Clipboard sync & file drag-and-drop).
 - This workspace has a local .NET 10 SDK in `.dotnet/`; it is ignored by Git.
 
 Ready for next phase planning.

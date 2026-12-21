@@ -10,6 +10,7 @@
 - [x] **Phase 6 (Core): Touch, Audio Routing & Background Service** — Touch-to-mouse injection, `Phone + Laptop` / `Laptop only` audio selector + ongoing notification, `AShare.Service` zero-Admin UX, clean UI redesign.
 
 ## Active & Upcoming Phases
-- [ ] **Phase 8: Control Phone Mode** — Use laptop mouse & keyboard to control the phone (`scrcpy` v5.1 UHID Mirror + Mouse-only modes, USB & wireless debugging pairing).
-- [ ] **Phase 7: Installer, Signed APK & Final Polish** — Clean Windows installer + service packaging, Android release APK, full UI theme polish (Light/Dark/AMOLED/System), README & v1.0 docs.
-- [ ] **Phase 9: Music Share** — Phone audio to laptop (`scrcpy` audio), media control keys across devices.
+- [x] **Phase 8: Control Phone Mode** — Use laptop mouse & keyboard to control the phone (`scrcpy` v5.1 UHID Mirror + Mouse-only modes, USB & wireless debugging pairing).
+- [ ] **Phase 7: UI Design Polish, Installer & Signed APK (v1.0)** — Impeccable design (60:30:10 rule, Golden Ratio proportions, Light/Dark/System/AMOLED themes, anti-AI-slop), Windows installer + service packaging, Android release APK, docs.
+- [ ] **Phase 9: Music Share (v1.2)** — Phone audio to laptop (`scrcpy` audio), media control keys across devices.
+- [ ] **Phase 10: Clipboard Sync & Drag-and-Drop File Sharing** — Copy/paste text sync and drag-and-drop file transfer between laptop and phone (Link to Windows style).
