@@ -56,11 +56,15 @@
                      Checked="AudioRouteRadio_Checked"
                      VerticalAlignment="Center" Foreground="#123C3A"/>
       </StackPanel>
-      <StackPanel x:Name="AudioDriverPanel" Orientation="Horizontal" Margin="0,0,0,12" Visibility="Collapsed">
-        <Button x:Name="InstallAudioDriverButton" Content="Set up Phone-only audio driver" Click="InstallAudioDriverButton_Click"
-                Padding="12,6" Margin="0,0,10,0"/>
-        <TextBlock x:Name="AudioDriverStatus" Text="Needed once for silent laptop speakers."
-                   VerticalAlignment="Center" FontSize="12" Foreground="#465B5A"/>
+      <StackPanel x:Name="AudioDriverPanel" Orientation="Vertical" Margin="0,0,0,12" Visibility="Collapsed">
+        <StackPanel Orientation="Horizontal">
+          <Button x:Name="InstallAudioDriverButton" Content="Set up Phone-only audio driver" Click="InstallAudioDriverButton_Click"
+                  Padding="12,6" Margin="0,0,10,0"/>
+          <TextBlock x:Name="AudioDriverStatus" Text="Needed once for silent laptop speakers."
+                     VerticalAlignment="Center" FontSize="12" Foreground="#465B5A" TextWrapping="Wrap"/>
+        </StackPanel>
+        <ProgressBar x:Name="AudioDriverProgress" Height="8" Margin="0,6,0,0" Minimum="0" Maximum="100"
+                     Visibility="Collapsed" IsIndeterminate="True"/>
       </StackPanel>
       <StackPanel Orientation="Horizontal">
         <Button x:Name="ConnectPhoneButton" Content="Connect phone" Click="ConnectPhoneButton_Click"

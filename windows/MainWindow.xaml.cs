@@ -27,7 +27,14 @@ public partial class MainWindow : Window
         });
         wifiHost.ClientConnected += () => Dispatcher.BeginInvoke(async () =>
         {
-            await TryStartWifiStreamingIfDisplayActiveAsync();
+            try
+            {
+                await TryStartWifiStreamingIfDisplayActiveAsync();
+            }
+            catch (Exception exception)
+            {
+                WifiStatus.Text = $"Could not start Wi-Fi streaming: {exception.Message}";
+            }
         });
         wifiHost.StatusChanged += status => Dispatcher.BeginInvoke(() =>
         {
@@ -257,9 +264,24 @@ public partial class MainWindow : Window
     private async void InstallAudioDriverButton_Click(object sender, RoutedEventArgs e)
     {
         InstallAudioDriverButton.IsEnabled = false;
+        AudioDriverProgress.Visibility = Visibility.Visible;
+        AudioDriverProgress.IsIndeterminate = true;
         try
         {
-            await audioDriverInstaller.InstallAsync(msg => AudioDriverStatus.Text = msg);
+            await audioDriverInstaller.InstallAsync(msg =>
+            {
+                AudioDriverStatus.Text = msg;
+                if (msg.Contains('%') &&
+                    int.TryParse(msg.Split('%')[0].Split(' ').LastOrDefault(), out var pct))
+                {
+                    AudioDriverProgress.IsIndeterminate = false;
+                    AudioDriverProgress.Value = pct;
+                }
+                else
+                {
+                    AudioDriverProgress.IsIndeterminate = true;
+                }
+            });
             AudioDriverStatus.Text = "Audio driver installed. Select Virtual Audio Driver in Windows Sound output for silent laptop speakers.";
             await RefreshAudioDriverStatusAsync();
         }
@@ -269,6 +291,7 @@ public partial class MainWindow : Window
         }
         finally
         {
+            AudioDriverProgress.Visibility = Visibility.Collapsed;
             InstallAudioDriverButton.IsEnabled = true;
         }
     }
@@ -364,9 +387,17 @@ public partial class MainWindow : Window
         try
         {
             await driver.SetDisplayCountAsync(1);
-            await Task.Delay(700);
-            await RefreshDriverStatusAsync("Virtual screen is on. Arrange it in Windows Display settings.");
-            return VirtualDisplayLocator.FindVirtualDisplay();
+            for (var attempt = 0; attempt < 20; attempt++)
+            {
+                await Task.Delay(250);
+                display = VirtualDisplayLocator.FindVirtualDisplay();
+                if (display is not null)
+                {
+                    await RefreshDriverStatusAsync("Virtual screen is on. Arrange it in Windows Display settings.");
+                    return display;
+                }
+            }
+            return null;
         }
         catch (Exception)
         {
