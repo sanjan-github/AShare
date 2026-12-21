@@ -55,10 +55,17 @@
 - [x] Redesign Windows and Android home screens to a clean, calm layout with Settings panels and remove the incompatible `Virtual-Audio-Driver` (`Code 52` / `0xC0000428`).
 - [x] Confirm one-time Windows service setup, zero-Admin launch, Wi-Fi QR pairing, touch input, and audio routing (**Phone + Laptop** / **Laptop only**) on-device. Owner confirmed everything is working well.
 
+## Phase 8 — Control Phone mode
+
+- [x] Extract shared `AdbClient` (`adb.exe` runner, device parser, Android 11+ wireless `pair` and `connect`) and refactor `UsbPhoneConnection` to reuse it.
+- [x] Add `ScrcpyInstaller` for on-demand SHA-256 verified `Genymobile/scrcpy` `v5.1` setup into `%LocalAppData%\AShare\scrcpy\v5.1`.
+- [x] Add `ScrcpyController` supporting Mirror + Control (`--keyboard=uhid --mouse=uhid`) and Mouse & Keyboard only (`--no-video --no-audio --keyboard=uhid --mouse=uhid`), friendly Xiaomi/ADB error translation, and clean exit cleanup.
+- [x] Add the **Control your phone** card, `Alt` mouse-release tip, and collapsible **Wireless debugging** UI (with public Wi-Fi warning) to `MainWindow`, plus `THIRD_PARTY_NOTICES.md` attribution.
+- [ ] Confirm Control Phone mode (Mirror + Control, Mouse & Keyboard only, `Alt` mouse release, Stop cleanup, and USB / Wireless debugging) on the owner's phone.
+
 ## Blockers
 
-- Phases 1–6 (Second Screen over USB & Wi-Fi/QR, 60/120 fps, audio routing, ongoing notification, touch input, `AShare.Service`, and clean UI) are confirmed working.
-- Next: Phase 8 (**Control Phone mode** — laptop mouse & keyboard controlling the phone) or Phase 7 (Windows installer + signed APK). Awaiting owner OK.
+- Phase 8 (**Control Phone mode** via `scrcpy` v5.1 UHID) is built for Windows (`0 Warning(s), 0 Error(s)`); awaiting on-device verification on `SM_M346B` before moving to Phase 7 (Windows installer + signed APK + final UI polish).
 - This workspace has a local .NET 10 SDK in `.dotnet/`; it is ignored by Git.
 
 Ready for next phase planning.

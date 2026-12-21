@@ -1,0 +1,5 @@
+# Phase 8 Plan 01 Summary
+
+- Created [AdbClient.cs](file:///C:/Users/TestUser/Documents/GitHub/AShare/windows/AdbClient.cs) and refactored [UsbPhoneConnection.cs](file:///C:/Users/TestUser/Documents/GitHub/AShare/windows/UsbPhoneConnection.cs) to share bundled `adb.exe` execution, device listing (`USB` + `Wi-Fi`), and Android 11+ wireless `pair` / `connect`.
+- Created [ScrcpyInstaller.cs](file:///C:/Users/TestUser/Documents/GitHub/AShare/windows/ScrcpyInstaller.cs) to download `scrcpy-win64-v5.1.zip` over HTTPS, verify SHA-256 `c605b06a5875f54dcceecc499dcee0eca0e3102ecfacf738660c12dbcbdc78d4`, and extract atomically into `%LocalAppData%\AShare\scrcpy\v5.1`.
+- Created [ScrcpyController.cs](file:///C:/Users/TestUser/Documents/GitHub/AShare/windows/ScrcpyController.cs) supporting **Mirror + Control** (`--keyboard=uhid --mouse=uhid`) and **Mouse & Keyboard only** (`--no-video --no-audio --keyboard=uhid --mouse=uhid`), error translation, and graceful teardown (`CloseMainWindow()` -> `Kill(entireProcessTree: true)`).

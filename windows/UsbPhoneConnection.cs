@@ -1,5 +1,4 @@
 using System.Buffers.Binary;
-using System.Diagnostics;
 using System.IO;
 using System.Net;
 using System.Net.Sockets;
@@ -51,12 +50,12 @@ internal sealed class UsbPhoneConnection
             }
 
             updateStatus("Looking for a USB phone…");
-            var devices = await RunAdbAsync("devices", "-l");
-            var serial = FindUsbDevice(devices);
+            var devices = await AdbClient.RunAdbAsync("devices", "-l");
+            var serial = AdbClient.FindSingleUsbDevice(devices);
             var port = GetAvailablePort();
 
             updateStatus("Opening the USB connection…");
-            await RunAdbAsync("-s", serial, "forward", $"tcp:{port}", $"tcp:{DevicePort}");
+            await AdbClient.RunAdbAsync("-s", serial, "forward", $"tcp:{port}", $"tcp:{DevicePort}");
 
             using var connectTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(8));
             TcpClient? newClient = null;
@@ -450,36 +449,6 @@ internal sealed class UsbPhoneConnection
         return Encoding.UTF8.GetString(bytes.ToArray());
     }
 
-    private static string FindUsbDevice(string deviceOutput)
-    {
-        var rows = deviceOutput
-            .Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)
-            .Select(line => line.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))
-            .Where(parts => parts.Length >= 2)
-            .Where(parts => !parts[0].Equals("List", StringComparison.OrdinalIgnoreCase))
-            .ToArray();
-
-        var unauthorized = rows.Any(parts => parts[1] == "unauthorized");
-        if (unauthorized)
-        {
-            throw new IOException("Unlock the phone and approve the USB debugging prompt.");
-        }
-
-        var devices = rows
-            .Where(parts => parts[1] == "device")
-            .Where(parts => !parts[0].StartsWith("emulator-", StringComparison.OrdinalIgnoreCase))
-            .Where(parts => !parts[0].Contains(':'))
-            .Select(parts => parts[0])
-            .ToArray();
-
-        return devices.Length switch
-        {
-            1 => devices[0],
-            0 => throw new IOException("No authorized USB phone found. Connect the phone, enable USB debugging, and approve this computer."),
-            _ => throw new IOException("More than one USB phone is connected. Disconnect extra phones and try again.")
-        };
-    }
-
     private static int GetAvailablePort()
     {
         var listener = new TcpListener(IPAddress.Loopback, 0);
@@ -489,59 +458,11 @@ internal sealed class UsbPhoneConnection
         return port;
     }
 
-    private static async Task<string> RunAdbAsync(params string[] arguments)
-    {
-        var adbPath = Path.Combine(AppContext.BaseDirectory, "tools", "platform-tools", "adb.exe");
-        if (!File.Exists(adbPath))
-        {
-            throw new IOException("AShare could not find its bundled Android USB component.");
-        }
-
-        var startInfo = new ProcessStartInfo(adbPath)
-        {
-            UseShellExecute = false,
-            CreateNoWindow = true,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true
-        };
-        foreach (var argument in arguments)
-        {
-            startInfo.ArgumentList.Add(argument);
-        }
-
-        using var process = Process.Start(startInfo)
-            ?? throw new IOException("AShare could not start its Android USB component.");
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
-        var standardOutput = process.StandardOutput.ReadToEndAsync(timeout.Token);
-        var standardError = process.StandardError.ReadToEndAsync(timeout.Token);
-        try
-        {
-            await process.WaitForExitAsync(timeout.Token);
-        }
-        catch (OperationCanceledException)
-        {
-            process.Kill(entireProcessTree: true);
-            throw new TimeoutException("Android USB detection timed out.");
-        }
-
-        var output = await standardOutput;
-        var error = await standardError;
-        if (process.ExitCode != 0)
-        {
-            var details = string.IsNullOrWhiteSpace(error) ? output.Trim() : error.Trim();
-            throw new IOException(details.Length == 0
-                ? "The Android USB command failed."
-                : $"The Android USB command failed: {details}");
-        }
-
-        return output;
-    }
-
     private static async Task TryRemoveForwardAsync(string serial, int port)
     {
         try
         {
-            await RunAdbAsync("-s", serial, "forward", "--remove", $"tcp:{port}");
+            await AdbClient.RunAdbAsync("-s", serial, "forward", "--remove", $"tcp:{port}");
         }
         catch (Exception exception) when (exception is IOException or TimeoutException or System.ComponentModel.Win32Exception)
         {

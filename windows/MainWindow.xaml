@@ -1,8 +1,8 @@
 <Window x:Class="AShare.Windows.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="AShare" Height="640" Width="560"
-        MinHeight="520" MinWidth="460"
+        Title="AShare" Height="720" Width="560"
+        MinHeight="560" MinWidth="460"
         WindowStartupLocation="CenterScreen"
         Background="#F4F8F8">
   <ScrollViewer VerticalScrollBarVisibility="Auto">
@@ -75,6 +75,77 @@
               <Button x:Name="DisconnectPhoneButton" Content="Disconnect" Click="DisconnectPhoneButton_Click"
                       Padding="14,8" IsEnabled="False" Background="#EDF4F3" BorderThickness="0" Foreground="#0F4C4A"/>
             </StackPanel>
+          </StackPanel>
+        </Border>
+
+        <!-- Control your phone card -->
+        <Border Background="White" BorderBrush="#D7E3E2" BorderThickness="1" CornerRadius="12" Padding="18" Margin="0,0,0,14">
+          <StackPanel>
+            <TextBlock Text="Control your phone" FontSize="16" FontWeight="SemiBold" Foreground="#0F4C4A"/>
+            <TextBlock x:Name="ControlStatus"
+                       Text="Use your laptop mouse and keyboard on your phone over USB or Wireless debugging."
+                       Margin="0,4,0,12" FontSize="13" Foreground="#4A6261" TextWrapping="Wrap"/>
+            <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
+              <RadioButton x:Name="ControlModeMirrorRadio" Content="Mirror + Control" GroupName="ControlMode"
+                           IsChecked="True" Margin="0,0,14,0" Foreground="#0F4C4A"/>
+              <RadioButton x:Name="ControlModeInputOnlyRadio" Content="Mouse &amp; Keyboard only" GroupName="ControlMode"
+                           Foreground="#0F4C4A"/>
+            </StackPanel>
+            <Grid Margin="0,0,0,12">
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+              </Grid.ColumnDefinitions>
+              <ComboBox x:Name="ControlDeviceCombo" Grid.Column="0" Margin="0,0,8,0" Padding="8,5"/>
+              <Button x:Name="RefreshDevicesButton" Grid.Column="1" Content="Refresh" Click="RefreshDevicesButton_Click"
+                      Padding="10,6" Background="#EDF4F3" BorderThickness="0" Foreground="#0F4C4A"/>
+            </Grid>
+            <StackPanel Orientation="Horizontal">
+              <Button x:Name="StartControlButton" Content="Start control" Click="StartControlButton_Click"
+                      Padding="14,8" Margin="0,0,10,0" Background="#0D7A75" Foreground="White"
+                      BorderThickness="0" FontWeight="SemiBold"/>
+              <Button x:Name="StopControlButton" Content="Stop" Click="StopControlButton_Click"
+                      Padding="14,8" IsEnabled="False" Background="#EDF4F3" BorderThickness="0" Foreground="#0F4C4A"/>
+            </StackPanel>
+            <TextBlock x:Name="ControlAltHint"
+                       Text="Tip: Click inside the phone control window to capture mouse &amp; keyboard. Press Alt to release your mouse back to Windows."
+                       Margin="0,10,0,0" FontSize="12" Foreground="#4A6261" TextWrapping="Wrap"/>
+
+            <Expander x:Name="WirelessDebugExpander" Header="Wireless debugging (Android 11+)"
+                      Margin="0,12,0,0" Foreground="#0F4C4A" FontSize="13" IsExpanded="False">
+              <StackPanel Margin="0,8,0,0">
+                <Border Background="#FFF8E7" BorderBrush="#E8D29B" BorderThickness="1" CornerRadius="8" Padding="10" Margin="0,0,0,10">
+                  <TextBlock FontSize="12" Foreground="#6E4B00" TextWrapping="Wrap"
+                             Text="Security warning: Only enable Wireless debugging on trusted private Wi-Fi. Turn it off before joining public Wi-Fi."/>
+                </Border>
+                <TextBlock Text="Pair once (from &quot;Pair device with pairing code&quot;):" FontSize="12" Foreground="#4A6261" Margin="0,0,0,4"/>
+                <Grid Margin="0,0,0,8">
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="2*"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                  </Grid.ColumnDefinitions>
+                  <TextBox x:Name="WirelessPairEndpointBox" Grid.Column="0" Padding="6,4" Margin="0,0,6,0"
+                           ToolTip="Pairing IP:port (for example 192.168.1.42:37123)"/>
+                  <TextBox x:Name="WirelessPairCodeBox" Grid.Column="1" MaxLength="6" Padding="6,4" Margin="0,0,6,0"
+                           ToolTip="6-digit pairing code"/>
+                  <Button x:Name="PairWirelessButton" Grid.Column="2" Content="Pair" Click="PairWirelessButton_Click"
+                          Padding="12,5" Background="#EDF4F3" BorderThickness="0" Foreground="#0F4C4A"/>
+                </Grid>
+                <TextBlock Text="Connect (IP:port on main Wireless debugging screen):" FontSize="12" Foreground="#4A6261" Margin="0,0,0,4"/>
+                <Grid>
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                  </Grid.ColumnDefinitions>
+                  <TextBox x:Name="WirelessConnectEndpointBox" Grid.Column="0" Padding="6,4" Margin="0,0,6,0"
+                           ToolTip="Connection IP:port (for example 192.168.1.42:41235)"/>
+                  <Button x:Name="ConnectWirelessButton" Grid.Column="1" Content="Connect" Click="ConnectWirelessButton_Click"
+                          Padding="12,5" Background="#0D7A75" Foreground="White" BorderThickness="0"/>
+                </Grid>
+                <TextBlock x:Name="WirelessDebugStatus" Text="" Margin="0,8,0,0" FontSize="12" Foreground="#4A6261" TextWrapping="Wrap"/>
+              </StackPanel>
+            </Expander>
           </StackPanel>
         </Border>
 

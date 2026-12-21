@@ -1,8 +1,10 @@
 using System.ComponentModel;
 using System.IO;
+using System.Net.Http;
 using System.Net.Sockets;
 using System.Security.Principal;
 using System.Windows;
+using System.Windows.Controls;
 
 namespace AShare.Windows;
 
@@ -13,6 +15,9 @@ public partial class MainWindow : Window
     private readonly AShareServiceClient serviceClient = new();
     private readonly UsbPhoneConnection phoneConnection = new();
     private readonly WifiPhoneHost wifiHost = new();
+    private readonly ScrcpyInstaller scrcpyInstaller = new();
+    private readonly ScrcpyController scrcpyController = new();
+    private IReadOnlyList<AdbDevice> knownControlDevices = Array.Empty<AdbDevice>();
     private bool closeAfterCleanup;
     private bool serviceReady;
 
@@ -52,6 +57,23 @@ public partial class MainWindow : Window
 
         phoneConnection.AudioRouteChanged += mode => Dispatcher.BeginInvoke(() => SyncAudioRouteRadio(mode));
         wifiHost.AudioRouteChanged += mode => Dispatcher.BeginInvoke(() => SyncAudioRouteRadio(mode));
+        scrcpyController.SessionEnded += error => Dispatcher.BeginInvoke(() =>
+        {
+            SetControlUiRunning(false);
+            if (!string.IsNullOrWhiteSpace(error))
+            {
+                ControlStatus.Text = error;
+                MainStatus.Text = error;
+            }
+            else
+            {
+                ControlStatus.Text = "Phone control stopped.";
+                if (!phoneConnection.IsConnected && !wifiHost.IsConnected)
+                {
+                    MainStatus.Text = "Ready — scan the QR code or connect a USB cable.";
+                }
+            }
+        });
         Closing += MainWindow_Closing;
     }
 
@@ -85,6 +107,7 @@ public partial class MainWindow : Window
         SetupView.Visibility = Visibility.Collapsed;
         MainView.Visibility = Visibility.Visible;
         await StartWifiPairingAsync();
+        await RefreshControlDevicesAsync();
     }
 
     private async void RunSetupButton_Click(object sender, RoutedEventArgs e)
@@ -183,6 +206,198 @@ public partial class MainWindow : Window
         PhoneStatus.Text = "USB phone disconnected.";
         MainStatus.Text = "Ready — scan the QR code or connect a USB cable.";
         ConnectPhoneButton.IsEnabled = true;
+    }
+
+    private void SetControlUiRunning(bool running)
+    {
+        StartControlButton.IsEnabled = !running;
+        StopControlButton.IsEnabled = running;
+        ControlModeMirrorRadio.IsEnabled = !running;
+        ControlModeInputOnlyRadio.IsEnabled = !running;
+        ControlDeviceCombo.IsEnabled = !running;
+        RefreshDevicesButton.IsEnabled = !running;
+    }
+
+    private async void RefreshDevicesButton_Click(object sender, RoutedEventArgs e)
+    {
+        await RefreshControlDevicesAsync();
+    }
+
+    private async Task RefreshControlDevicesAsync(string? preferSerial = null)
+    {
+        var previousSerial = preferSerial ?? (ControlDeviceCombo.SelectedItem as ComboBoxItem)?.Tag as string;
+        try
+        {
+            var devices = await AdbClient.ListDevicesAsync();
+            knownControlDevices = devices;
+            ControlDeviceCombo.Items.Clear();
+
+            ComboBoxItem? selectedItem = null;
+            foreach (var device in devices)
+            {
+                var item = new ComboBoxItem
+                {
+                    Content = device.DisplayName,
+                    Tag = device.Serial
+                };
+                ControlDeviceCombo.Items.Add(item);
+
+                if (selectedItem is null &&
+                    ((previousSerial is not null && device.Serial == previousSerial) ||
+                     (previousSerial is null && device.State == "device")))
+                {
+                    selectedItem = item;
+                }
+            }
+
+            if (selectedItem is null && ControlDeviceCombo.Items.Count > 0)
+            {
+                selectedItem = (ComboBoxItem)ControlDeviceCombo.Items[0];
+            }
+
+            ControlDeviceCombo.SelectedItem = selectedItem;
+
+            if (!scrcpyController.IsRunning)
+            {
+                if (devices.Count == 0)
+                {
+                    ControlStatus.Text = "No phone found yet. Plug in USB or connect over Wireless debugging, then click Refresh.";
+                }
+                else if (devices.Any(d => d.State == "unauthorized"))
+                {
+                    ControlStatus.Text = "Unlock your phone and tap Allow on the \"Allow USB debugging?\" prompt.";
+                }
+                else if (devices.All(d => d.State == "offline"))
+                {
+                    ControlStatus.Text = "Phone connection is offline. Replug the USB cable or toggle Wireless debugging.";
+                }
+                else
+                {
+                    ControlStatus.Text = "Phone ready. Pick a mode and click Start control.";
+                }
+            }
+        }
+        catch (Exception exception) when (exception is IOException or TimeoutException or Win32Exception)
+        {
+            if (!scrcpyController.IsRunning)
+            {
+                ControlStatus.Text = exception.Message;
+            }
+        }
+    }
+
+    private async void StartControlButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (ControlDeviceCombo.SelectedItem is not ComboBoxItem)
+        {
+            await RefreshControlDevicesAsync();
+        }
+
+        var selectedSerial = (ControlDeviceCombo.SelectedItem as ComboBoxItem)?.Tag as string;
+        var selectedDevice = knownControlDevices.FirstOrDefault(d => d.Serial == selectedSerial);
+        if (selectedDevice is null)
+        {
+            ControlStatus.Text = "No phone found. Connect a USB cable (set to File Transfer) or connect over Wireless debugging, and make sure USB debugging is turned on in Developer options.";
+            return;
+        }
+
+        if (selectedDevice.State == "unauthorized")
+        {
+            ControlStatus.Text = "Unlock your phone and tap Allow on the \"Allow USB debugging?\" prompt.";
+            return;
+        }
+
+        if (selectedDevice.State != "device")
+        {
+            ControlStatus.Text = $"Phone is currently {selectedDevice.State}. Replug the USB cable or toggle Wireless debugging and click Refresh.";
+            return;
+        }
+
+        StartControlButton.IsEnabled = false;
+        ControlModeMirrorRadio.IsEnabled = false;
+        ControlModeInputOnlyRadio.IsEnabled = false;
+        ControlDeviceCombo.IsEnabled = false;
+        RefreshDevicesButton.IsEnabled = false;
+
+        var mode = ControlModeInputOnlyRadio.IsChecked == true
+            ? ScrcpyControlMode.MouseAndKeyboardOnly
+            : ScrcpyControlMode.MirrorAndControl;
+
+        try
+        {
+            var scrcpyExe = await scrcpyInstaller.EnsureInstalledAsync(msg =>
+                Dispatcher.BeginInvoke(() => ControlStatus.Text = msg));
+
+            ControlStatus.Text = "Starting phone control…";
+            await scrcpyController.StartAsync(scrcpyExe, selectedDevice.Serial, mode);
+
+            SetControlUiRunning(true);
+            ControlStatus.Text = mode == ScrcpyControlMode.MouseAndKeyboardOnly
+                ? "Controlling phone (Mouse & Keyboard only) — click inside the control window to type/move, press Alt to release your mouse."
+                : "Mirroring & controlling phone — press Alt to release your mouse back to Windows.";
+            MainStatus.Text = ControlStatus.Text;
+        }
+        catch (Exception exception) when (exception is IOException or InvalidDataException or PlatformNotSupportedException or
+                                             UnauthorizedAccessException or HttpRequestException or TaskCanceledException or
+                                             Win32Exception or InvalidOperationException or ArgumentException)
+        {
+            SetControlUiRunning(false);
+            ControlStatus.Text = exception.Message;
+        }
+    }
+
+    private async void StopControlButton_Click(object sender, RoutedEventArgs e)
+    {
+        StopControlButton.IsEnabled = false;
+        await scrcpyController.StopAsync();
+        SetControlUiRunning(false);
+        ControlStatus.Text = "Phone control stopped.";
+        if (!phoneConnection.IsConnected && !wifiHost.IsConnected)
+        {
+            MainStatus.Text = "Ready — scan the QR code or connect a USB cable.";
+        }
+    }
+
+    private async void PairWirelessButton_Click(object sender, RoutedEventArgs e)
+    {
+        PairWirelessButton.IsEnabled = false;
+        WirelessDebugStatus.Text = "Pairing wirelessly…";
+        try
+        {
+            var message = await AdbClient.PairWirelessAsync(
+                WirelessPairEndpointBox.Text.Trim(),
+                WirelessPairCodeBox.Text.Trim());
+            WirelessDebugStatus.Text = message;
+        }
+        catch (Exception exception) when (exception is ArgumentException or IOException or TimeoutException or Win32Exception)
+        {
+            WirelessDebugStatus.Text = exception.Message;
+        }
+        finally
+        {
+            PairWirelessButton.IsEnabled = true;
+        }
+    }
+
+    private async void ConnectWirelessButton_Click(object sender, RoutedEventArgs e)
+    {
+        ConnectWirelessButton.IsEnabled = false;
+        WirelessDebugStatus.Text = "Connecting over Wireless debugging…";
+        try
+        {
+            var endpoint = WirelessConnectEndpointBox.Text.Trim();
+            await AdbClient.ConnectWirelessAsync(endpoint);
+            WirelessDebugStatus.Text = $"Connected to {endpoint}. Ready for phone control.";
+            await RefreshControlDevicesAsync(preferSerial: endpoint);
+        }
+        catch (Exception exception) when (exception is ArgumentException or IOException or TimeoutException or Win32Exception)
+        {
+            WirelessDebugStatus.Text = exception.Message;
+        }
+        finally
+        {
+            ConnectWirelessButton.IsEnabled = true;
+        }
     }
 
     private void SettingsToggleButton_Click(object sender, RoutedEventArgs e)
@@ -418,6 +633,7 @@ public partial class MainWindow : Window
 
         e.Cancel = true;
         var wasStreaming = phoneConnection.IsConnected || wifiHost.IsConnected;
+        await scrcpyController.StopAsync();
         await phoneConnection.DisconnectAsync();
         await wifiHost.StopHostingAsync();
         if (wasStreaming)

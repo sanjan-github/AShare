@@ -19,4 +19,6 @@ AShare bundles `adb.exe`, `AdbWinApi.dll`, `AdbWinUsbApi.dll`, and `libwinpthrea
 
 AShare uses the Virtual Display Driver named-pipe interface and can install its signed driver package from the upstream 26.12.3 release. The driver is MIT-licensed; its notice is in `licenses/VirtualDisplayDriver-LICENSE.txt`. Upstream source and release: <https://github.com/VirtualDrivers/Virtual-Display-Driver>.
 
-FFmpeg and scrcpy are not bundled.
+`scrcpy` is not bundled inside this repository. For **Control Phone** mode, AShare downloads `Genymobile/scrcpy` `v5.1` (`scrcpy-win64-v5.1.zip`, SHA-256 verified) on demand into `%LocalAppData%\AShare\scrcpy\v5.1` and launches it using AShare's bundled `adb.exe`. `scrcpy` is Apache License 2.0; upstream source, releases, and bundled runtime notices are at <https://github.com/Genymobile/scrcpy>.
+
+FFmpeg is not bundled directly by AShare.
