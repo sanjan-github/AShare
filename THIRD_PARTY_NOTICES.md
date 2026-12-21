@@ -7,6 +7,7 @@ The starter project uses AndroidX Activity Compose, Jetpack Compose Material 3 a
 - AndroidX and Jetpack Compose: <https://github.com/androidx/androidx/blob/androidx-main/LICENSE.txt>
 - Kotlin: <https://github.com/JetBrains/kotlin/blob/master/license/LICENSE.txt>
 - Gradle: <https://github.com/gradle/gradle/blob/master/LICENSE>
+- ZXing Android Embedded (`4.3.0`) & ZXing core (`3.4.1`), Apache License 2.0: <https://github.com/journeyapps/zxing-android-embedded/blob/master/COPYING>
 
 The Android Gradle Plugin is published by Google. Verify its exact notices and the full resolved dependency list before distributing an app build.
 

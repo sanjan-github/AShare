@@ -43,10 +43,18 @@
 - [x] Add Android Wi-Fi prompt on launch/connect (`Settings.Panel.ACTION_WIFI`), UDP LAN discovery across Wi-Fi and hotspots (`WifiClient`), TLS fingerprint pinning, 6-digit pairing code entry, and auto-reconnect.
 - [x] Confirm on-device wireless streaming over Wi-Fi/hotspot. Owner confirmed QR pairing opens AShare and connects over Wi-Fi.
 
+## Phase 6 (UI polish deferred to final step)
+
+- [x] Add touch-to-mouse forwarding from phone `SurfaceView` to Windows virtual display (`WindowsInputInjector`, `TOUCH_EVENT`).
+- [x] Add Audio output selector (**Phone + Laptop** / **Laptop only**) on both Windows and Android before and during sessions (`AUDIO_ROUTE`).
+- [x] Add ongoing Android session notification (`SessionNotification`) showing active transport and audio output with **Switch audio** and **Disconnect** actions.
+- [x] Highlight the selected laptop card in Android **Find laptop** list.
+- [x] Add in-app QR code scanner (`zxing-android-embedded`, Apache 2.0) and remove manual IP entry on Android; **Connect over Wi-Fi** now auto-discovers the laptop using only the 6-digit code.
+- [ ] Confirm touch input, audio routing, ongoing notification, and in-app QR scanner on-device.
+
 ## Blockers
 
-- Phase 5 (Wi-Fi + TLS + UDP discovery + `ashare://pair` QR deep-link pairing) is confirmed working.
-- Next: Phase 6 (touch input, themes, settings, audio output routing + ongoing Android notification, and UI polish).
+- Phase 6 core features (touch input, audio routing selector, ongoing Android notification, and selected-laptop highlight) are built for both Windows (`0 Warning(s), 0 Error(s)`) and Android (`BUILD SUCCESSFUL`); full UI/theme polish is deferred to the last step per owner request.
 - This workspace has a local .NET 10 SDK in `.dotnet/`; it is ignored by Git.
 
-Phase 5 is complete. Ready for Phase 6 planning.
+Phase 6 is built and ready for on-device testing.

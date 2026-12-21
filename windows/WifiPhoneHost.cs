@@ -38,10 +38,12 @@ internal sealed class WifiPhoneHost
     private SslStream? activeStream;
     private H264ScreenStreamer? streamer;
     private WasapiAudioStreamer? audioStreamer;
+    private DisplayBounds? activeDisplay;
     private string? activePairingCode;
 
     public event Action? ClientConnected;
     public event Action<string>? StatusChanged;
+    public event Action<bool>? AudioRouteChanged;
 
     public bool IsHosting => listener is not null;
     public bool IsConnected => activeStream is not null;
@@ -90,6 +92,7 @@ internal sealed class WifiPhoneHost
 
     public async Task StartStreamingAsync(
         DisplayBounds display,
+        bool enableAudioToPhone,
         Action<string> onStreamError,
         Action<DisplayBounds>? onModeChanged = null)
     {
@@ -102,18 +105,78 @@ internal sealed class WifiPhoneHost
             }
 
             await StopStreamerCoreAsync();
-            var newStreamer = new H264ScreenStreamer(display, SendFrameAsync, onModeChanged);
+            activeDisplay = display;
+
+            var newStreamer = new H264ScreenStreamer(
+                display,
+                SendFrameAsync,
+                updated =>
+                {
+                    activeDisplay = updated;
+                    onModeChanged?.Invoke(updated);
+                });
             streamer = newStreamer;
             newStreamer.Start(onStreamError);
 
-            var newAudio = new WasapiAudioStreamer(SendFrameAsync);
-            audioStreamer = newAudio;
-            newAudio.Start();
+            await SendAudioRouteCoreAsync(enableAudioToPhone, CancellationToken.None);
+            if (enableAudioToPhone)
+            {
+                var newAudio = new WasapiAudioStreamer(SendFrameAsync);
+                audioStreamer = newAudio;
+                newAudio.Start();
+            }
         }
         finally
         {
             stateLock.Release();
         }
+    }
+
+    public async Task SetAudioToPhoneAsync(bool enableAudioToPhone)
+    {
+        await stateLock.WaitAsync();
+        try
+        {
+            if (activeStream is null)
+            {
+                return;
+            }
+
+            await ApplyAudioRouteCoreAsync(enableAudioToPhone, notifyPhone: true);
+        }
+        finally
+        {
+            stateLock.Release();
+        }
+    }
+
+    private async Task ApplyAudioRouteCoreAsync(bool enableAudioToPhone, bool notifyPhone)
+    {
+        var activeAudio = audioStreamer;
+        audioStreamer = null;
+        if (activeAudio is not null)
+        {
+            await activeAudio.StopAsync();
+            activeAudio.Dispose();
+        }
+
+        if (notifyPhone && activeStream is not null)
+        {
+            await SendAudioRouteCoreAsync(enableAudioToPhone, CancellationToken.None);
+        }
+
+        if (enableAudioToPhone && activeStream is not null && activeDisplay is not null)
+        {
+            var newAudio = new WasapiAudioStreamer(SendFrameAsync);
+            audioStreamer = newAudio;
+            newAudio.Start();
+        }
+    }
+
+    private Task SendAudioRouteCoreAsync(bool enableAudioToPhone, CancellationToken token)
+    {
+        var mode = enableAudioToPhone ? (byte)0 : (byte)1;
+        return SendFrameAsync(UsbPhoneConnection.FrameTypeAudioRoute, [mode], token);
     }
 
     public async Task StopStreamingAsync()
@@ -232,15 +295,40 @@ internal sealed class WifiPhoneHost
                     throw new IOException("The phone sent an invalid frame length.");
                 }
 
+                byte[]? payload = null;
                 if (payloadLength > 0)
                 {
-                    var discard = new byte[payloadLength];
-                    await ssl.ReadExactlyAsync(discard, token);
+                    payload = new byte[payloadLength];
+                    await ssl.ReadExactlyAsync(payload, token);
                 }
 
                 if (frameType == UsbPhoneConnection.FrameTypePing)
                 {
                     await SendFrameAsync(UsbPhoneConnection.FrameTypePong, [], token);
+                }
+                else if (frameType == UsbPhoneConnection.FrameTypeTouchEvent && payload is { Length: >= 9 } && activeDisplay is { } disp)
+                {
+                    var action = payload[0];
+                    var nx = BinaryPrimitives.ReadSingleBigEndian(payload.AsSpan(1, 4));
+                    var ny = BinaryPrimitives.ReadSingleBigEndian(payload.AsSpan(5, 4));
+                    WindowsInputInjector.InjectTouch(disp, action, nx, ny);
+                }
+                else if (frameType == UsbPhoneConnection.FrameTypeAudioRoute && payload is { Length: >= 1 })
+                {
+                    var enableAudio = payload[0] == 0;
+                    await stateLock.WaitAsync(token);
+                    try
+                    {
+                        if (ReferenceEquals(activeClient, client))
+                        {
+                            await ApplyAudioRouteCoreAsync(enableAudio, notifyPhone: false);
+                        }
+                    }
+                    finally
+                    {
+                        stateLock.Release();
+                    }
+                    AudioRouteChanged?.Invoke(enableAudio);
                 }
                 else if (frameType == UsbPhoneConnection.FrameTypeDisconnect)
                 {
@@ -358,6 +446,7 @@ internal sealed class WifiPhoneHost
 
     private async Task StopStreamerCoreAsync()
     {
+        activeDisplay = null;
         var activeAudio = audioStreamer;
         audioStreamer = null;
         if (activeAudio is not null)

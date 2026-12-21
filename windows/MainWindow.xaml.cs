@@ -32,6 +32,8 @@ public partial class MainWindow : Window
         {
             WifiStatus.Text = status;
         });
+        phoneConnection.AudioRouteChanged += enabled => Dispatcher.BeginInvoke(() => SyncAudioRouteRadio(enabled));
+        wifiHost.AudioRouteChanged += enabled => Dispatcher.BeginInvoke(() => SyncAudioRouteRadio(enabled));
         Closing += MainWindow_Closing;
     }
 
@@ -195,6 +197,31 @@ public partial class MainWindow : Window
     }
 
     private int GetSelectedFps() => Fps120Radio?.IsChecked == true ? 120 : 60;
+    private bool IsAudioToPhoneSelected() => AudioLaptopRadio?.IsChecked != true;
+
+    private void SyncAudioRouteRadio(bool enableAudioToPhone)
+    {
+        if (enableAudioToPhone)
+        {
+            AudioPhoneRadio.IsChecked = true;
+        }
+        else
+        {
+            AudioLaptopRadio.IsChecked = true;
+        }
+    }
+
+    private async void AudioRouteRadio_Checked(object sender, RoutedEventArgs e)
+    {
+        if (!IsLoaded)
+        {
+            return;
+        }
+
+        var enableAudio = IsAudioToPhoneSelected();
+        await phoneConnection.SetAudioToPhoneAsync(enableAudio);
+        await wifiHost.SetAudioToPhoneAsync(enableAudio);
+    }
 
     private void FrameRateRadio_Checked(object sender, RoutedEventArgs e)
     {
@@ -269,6 +296,7 @@ public partial class MainWindow : Window
 
         await wifiHost.StartStreamingAsync(
             activeDisplay,
+            IsAudioToPhoneSelected(),
             error => Dispatcher.BeginInvoke(() => WifiStatus.Text = $"Wi-Fi streaming stopped: {error}"),
             updated => Dispatcher.BeginInvoke(() =>
                 WifiStatus.Text = $"Streaming virtual screen ({updated.Width}×{updated.Height} @ {updated.RefreshRate} fps) over Wi-Fi."));
@@ -292,6 +320,7 @@ public partial class MainWindow : Window
         }
         await phoneConnection.StartStreamingAsync(
             activeDisplay,
+            IsAudioToPhoneSelected(),
             error => Dispatcher.BeginInvoke(() => PhoneStatus.Text = $"Streaming stopped: {error}"),
             updated => Dispatcher.BeginInvoke(() =>
                 PhoneStatus.Text = $"Streaming virtual screen ({updated.Width}×{updated.Height} @ {updated.RefreshRate} fps) over USB."));

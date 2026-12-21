@@ -16,6 +16,8 @@ internal sealed class UsbPhoneConnection
     public const byte FrameTypeDisconnect = 0x05;
     public const byte FrameTypeAudioConfig = 0x06;
     public const byte FrameTypeAudioPcm = 0x07;
+    public const byte FrameTypeTouchEvent = 0x08;
+    public const byte FrameTypeAudioRoute = 0x09;
 
     private const int DevicePort = 39081;
     private const string Hello = "HELLO ASHARE/1";
@@ -28,10 +30,13 @@ internal sealed class UsbPhoneConnection
     private CancellationTokenSource? monitorCancellation;
     private H264ScreenStreamer? streamer;
     private WasapiAudioStreamer? audioStreamer;
+    private DisplayBounds? activeDisplay;
+    private bool streamAudioToPhone = true;
     private string? deviceSerial;
     private int hostPort;
 
     public event Action<string>? StatusChanged;
+    public event Action<bool>? AudioRouteChanged;
 
     public bool IsConnected => client is not null;
 
@@ -93,6 +98,7 @@ internal sealed class UsbPhoneConnection
 
     public async Task StartStreamingAsync(
         DisplayBounds display,
+        bool enableAudioToPhone,
         Action<string> onStreamError,
         Action<DisplayBounds>? onModeChanged = null)
     {
@@ -105,18 +111,81 @@ internal sealed class UsbPhoneConnection
             }
 
             await StopStreamerCoreAsync();
-            var newStreamer = new H264ScreenStreamer(display, SendFrameAsync, onModeChanged);
+            activeDisplay = display;
+            streamAudioToPhone = enableAudioToPhone;
+
+            var newStreamer = new H264ScreenStreamer(
+                display,
+                SendFrameAsync,
+                updated =>
+                {
+                    activeDisplay = updated;
+                    onModeChanged?.Invoke(updated);
+                });
             streamer = newStreamer;
             newStreamer.Start(onStreamError);
 
-            var newAudio = new WasapiAudioStreamer(SendFrameAsync);
-            audioStreamer = newAudio;
-            newAudio.Start();
+            await SendAudioRouteCoreAsync(enableAudioToPhone, CancellationToken.None);
+            if (enableAudioToPhone)
+            {
+                var newAudio = new WasapiAudioStreamer(SendFrameAsync);
+                audioStreamer = newAudio;
+                newAudio.Start();
+            }
         }
         finally
         {
             connectionLock.Release();
         }
+    }
+
+    public async Task SetAudioToPhoneAsync(bool enableAudioToPhone)
+    {
+        await connectionLock.WaitAsync();
+        try
+        {
+            streamAudioToPhone = enableAudioToPhone;
+            if (stream is null)
+            {
+                return;
+            }
+
+            await ApplyAudioRouteCoreAsync(enableAudioToPhone, notifyPhone: true);
+        }
+        finally
+        {
+            connectionLock.Release();
+        }
+    }
+
+    private async Task ApplyAudioRouteCoreAsync(bool enableAudioToPhone, bool notifyPhone)
+    {
+        streamAudioToPhone = enableAudioToPhone;
+        var activeAudio = audioStreamer;
+        audioStreamer = null;
+        if (activeAudio is not null)
+        {
+            await activeAudio.StopAsync();
+            activeAudio.Dispose();
+        }
+
+        if (notifyPhone && stream is not null)
+        {
+            await SendAudioRouteCoreAsync(enableAudioToPhone, CancellationToken.None);
+        }
+
+        if (enableAudioToPhone && stream is not null && activeDisplay is not null)
+        {
+            var newAudio = new WasapiAudioStreamer(SendFrameAsync);
+            audioStreamer = newAudio;
+            newAudio.Start();
+        }
+    }
+
+    private Task SendAudioRouteCoreAsync(bool enableAudioToPhone, CancellationToken token)
+    {
+        var mode = enableAudioToPhone ? (byte)0 : (byte)1;
+        return SendFrameAsync(FrameTypeAudioRoute, [mode], token);
     }
 
     public async Task StopStreamingAsync()
@@ -197,15 +266,40 @@ internal sealed class UsbPhoneConnection
                     throw new IOException("The phone sent an invalid frame length.");
                 }
 
+                byte[]? payload = null;
                 if (payloadLength > 0)
                 {
-                    var discard = new byte[payloadLength];
-                    await monitoredStream.ReadExactlyAsync(discard, cancellationToken);
+                    payload = new byte[payloadLength];
+                    await monitoredStream.ReadExactlyAsync(payload, cancellationToken);
                 }
 
                 if (frameType == FrameTypePing)
                 {
                     await SendFrameAsync(FrameTypePong, [], cancellationToken);
+                }
+                else if (frameType == FrameTypeTouchEvent && payload is { Length: >= 9 } && activeDisplay is { } disp)
+                {
+                    var action = payload[0];
+                    var nx = BinaryPrimitives.ReadSingleBigEndian(payload.AsSpan(1, 4));
+                    var ny = BinaryPrimitives.ReadSingleBigEndian(payload.AsSpan(5, 4));
+                    WindowsInputInjector.InjectTouch(disp, action, nx, ny);
+                }
+                else if (frameType == FrameTypeAudioRoute && payload is { Length: >= 1 })
+                {
+                    var enableAudio = payload[0] == 0;
+                    await connectionLock.WaitAsync(cancellationToken);
+                    try
+                    {
+                        if (ReferenceEquals(client, monitoredClient))
+                        {
+                            await ApplyAudioRouteCoreAsync(enableAudio, notifyPhone: false);
+                        }
+                    }
+                    finally
+                    {
+                        connectionLock.Release();
+                    }
+                    AudioRouteChanged?.Invoke(enableAudio);
                 }
                 else if (frameType == FrameTypeDisconnect)
                 {
@@ -257,6 +351,7 @@ internal sealed class UsbPhoneConnection
 
     private async Task StopStreamerCoreAsync()
     {
+        activeDisplay = null;
         var activeAudio = audioStreamer;
         audioStreamer = null;
         if (activeAudio is not null)
