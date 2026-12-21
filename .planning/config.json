@@ -1,0 +1,11 @@
+{
+  "workflow": {
+    "research": true,
+    "plan_check": true,
+    "nyquist_validation": false,
+    "compact_content": false
+  },
+  "git": {
+    "commit_docs": true
+  }
+}
