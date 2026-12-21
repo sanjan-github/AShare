@@ -1,14 +1,23 @@
 <Window x:Class="AShare.Windows.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="AShare" Height="420" Width="640"
-        MinHeight="320" MinWidth="480"
+        Title="AShare" Height="460" Width="640"
+        MinHeight="360" MinWidth="480"
         WindowStartupLocation="CenterScreen">
   <Grid Background="#F5F8F8">
-    <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Width="420">
+    <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Width="440">
       <TextBlock Text="AShare" FontSize="32" FontWeight="SemiBold" Foreground="#123C3A"/>
-      <TextBlock Text="Windows starter app" Margin="0,8,0,24" FontSize="16" Foreground="#465B5A"/>
-      <TextBlock Text="Phase 1 setup is in progress." FontSize="14" Foreground="#465B5A"/>
+      <TextBlock Text="Second screen" Margin="0,8,0,28" FontSize="16" Foreground="#465B5A"/>
+      <TextBlock Text="Virtual display driver" FontSize="18" FontWeight="SemiBold" Foreground="#123C3A"/>
+      <TextBlock x:Name="DriverStatus" Text="Checking driver…" Margin="0,8,0,20" FontSize="14" Foreground="#465B5A"/>
+      <StackPanel Orientation="Horizontal">
+        <Button x:Name="AddDisplayButton" Content="Turn screen on" Click="AddDisplayButton_Click"
+                MinWidth="150" Padding="14,10" Margin="0,0,12,0" IsEnabled="False"/>
+        <Button x:Name="RemoveDisplayButton" Content="Turn screen off" Click="RemoveDisplayButton_Click"
+                MinWidth="150" Padding="14,10" IsEnabled="False"/>
+      </StackPanel>
+      <TextBlock Text="Connect your phone by USB after the virtual screen appears."
+                 Margin="0,24,0,0" FontSize="14" Foreground="#465B5A" TextWrapping="Wrap"/>
     </StackPanel>
   </Grid>
 </Window>

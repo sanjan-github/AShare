@@ -1,0 +1,60 @@
+using System.IO;
+using System.IO.Pipes;
+using System.Text;
+
+namespace AShare.Windows;
+
+internal sealed class VirtualDisplayDriverClient
+{
+    private const string PipeName = "MTTVirtualDisplayPipe";
+    private readonly SemaphoreSlim commandLock = new(1, 1);
+
+    public async Task<bool> IsAvailableAsync()
+    {
+        var response = await SendCommandAsync("PING", TimeSpan.FromSeconds(3));
+        return response.Trim().Equals("PONG", StringComparison.OrdinalIgnoreCase);
+    }
+
+    public async Task SetDisplayCountAsync(int count)
+    {
+        if (count is < 0 or > 1)
+        {
+            throw new ArgumentOutOfRangeException(nameof(count));
+        }
+
+        var response = await SendCommandAsync($"SETDISPLAYCOUNT {count}", TimeSpan.FromSeconds(120));
+        if (response.Contains("Failed", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new IOException(response.Trim());
+        }
+    }
+
+    private async Task<string> SendCommandAsync(string command, TimeSpan timeout)
+    {
+        await commandLock.WaitAsync();
+        try
+        {
+            using var cancellation = new CancellationTokenSource(timeout);
+            await using var pipe = new NamedPipeClientStream(
+                ".", PipeName, PipeDirection.InOut, PipeOptions.Asynchronous);
+
+            await pipe.ConnectAsync(cancellation.Token);
+            await pipe.WriteAsync(Encoding.Unicode.GetBytes(command), cancellation.Token);
+            await pipe.FlushAsync(cancellation.Token);
+
+            using var response = new MemoryStream();
+            var buffer = new byte[1024];
+            int bytesRead;
+            while ((bytesRead = await pipe.ReadAsync(buffer, cancellation.Token)) > 0)
+            {
+                response.Write(buffer, 0, bytesRead);
+            }
+
+            return Encoding.UTF8.GetString(response.ToArray());
+        }
+        finally
+        {
+            commandLock.Release();
+        }
+    }
+}
