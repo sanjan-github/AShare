@@ -16,6 +16,8 @@
               Width="190" HorizontalAlignment="Left" Padding="14,10" Margin="0,0,0,16" IsEnabled="False"/>
       <Button x:Name="AdministratorButton" Content="Restart AShare as administrator" Click="AdministratorButton_Click"
               Width="230" HorizontalAlignment="Left" Padding="14,10" Margin="0,0,0,16" Visibility="Collapsed"/>
+      <Button x:Name="RetryDriverButton" Content="Check driver connection again" Click="RetryDriverButton_Click"
+              Width="230" HorizontalAlignment="Left" Padding="14,10" Margin="0,0,0,16" Visibility="Collapsed"/>
       <ProgressBar x:Name="DriverProgress" Height="8" Margin="0,-8,0,16" Minimum="0" Maximum="100"
                    Visibility="Collapsed" IsIndeterminate="True"/>
       <StackPanel Orientation="Horizontal">

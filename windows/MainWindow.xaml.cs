@@ -1,6 +1,7 @@
 using System.IO;
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Security.Principal;
 using System.Windows;
 
 namespace AShare.Windows;
@@ -52,6 +53,11 @@ public partial class MainWindow : Window
         {
             DriverStatus.Text = $"Could not restart AShare as administrator: {exception.Message}";
         }
+    }
+
+    private async void RetryDriverButton_Click(object sender, RoutedEventArgs e)
+    {
+        await RefreshDriverStatusAsync();
     }
 
     private async void InstallDriverButton_Click(object sender, RoutedEventArgs e)
@@ -109,37 +115,67 @@ public partial class MainWindow : Window
         try
         {
             installed = await driverInstaller.IsInstalledAsync();
+        }
+        catch (Exception exception) when (exception is IOException or InvalidOperationException or Win32Exception)
+        {
+            DriverStatus.Text = $"Windows could not check driver status: {exception.Message}";
+            InstallDriverButton.IsEnabled = false;
+            InstallDriverButton.Visibility = Visibility.Collapsed;
+            AddDisplayButton.IsEnabled = false;
+            RemoveDisplayButton.IsEnabled = false;
+            AdministratorButton.Visibility = IsAdministrator() ? Visibility.Collapsed : Visibility.Visible;
+            RetryDriverButton.Visibility = Visibility.Visible;
+            return;
+        }
+
+        string? connectionError = null;
+        try
+        {
             if (await driver.IsAvailableAsync())
             {
                 DriverStatus.Text = statusMessage ?? "Driver is ready. Add one virtual screen when you need it.";
                 InstallDriverButton.IsEnabled = false;
                 InstallDriverButton.Visibility = Visibility.Collapsed;
                 AdministratorButton.Visibility = Visibility.Collapsed;
+                RetryDriverButton.Visibility = Visibility.Collapsed;
                 AddDisplayButton.IsEnabled = true;
                 RemoveDisplayButton.IsEnabled = true;
                 return;
             }
+            connectionError = "The driver pipe replied with an unexpected status.";
         }
-        catch (Exception exception) when (exception is IOException or TimeoutException or UnauthorizedAccessException or OperationCanceledException or InvalidOperationException)
+        catch (Exception exception) when (exception is IOException or TimeoutException or UnauthorizedAccessException or OperationCanceledException)
         {
-            installed = false;
+            connectionError = exception.Message;
         }
 
         if (installed)
         {
-            DriverStatus.Text = statusMessage ?? "Driver is installed. Restart AShare as administrator to enable screen controls.";
+            DriverStatus.Text = IsAdministrator()
+                ? $"Driver is installed, but its control pipe is not responding: {connectionError}"
+                : "Driver is installed. Restart AShare as administrator to enable screen controls.";
             InstallDriverButton.Visibility = Visibility.Collapsed;
             AddDisplayButton.IsEnabled = false;
             RemoveDisplayButton.IsEnabled = false;
-            AdministratorButton.Visibility = Visibility.Visible;
+            AdministratorButton.Visibility = IsAdministrator() ? Visibility.Collapsed : Visibility.Visible;
+            RetryDriverButton.Visibility = Visibility.Visible;
             return;
         }
 
-        DriverStatus.Text = statusMessage ?? "Virtual display driver is not installed.";
+        DriverStatus.Text = statusMessage ?? (connectionError is null
+            ? "Virtual display driver is not installed."
+            : $"Virtual display driver is not installed or not responding: {connectionError}");
         InstallDriverButton.Visibility = Visibility.Visible;
         InstallDriverButton.IsEnabled = true;
         AddDisplayButton.IsEnabled = false;
         RemoveDisplayButton.IsEnabled = false;
         AdministratorButton.Visibility = Visibility.Collapsed;
+        RetryDriverButton.Visibility = Visibility.Collapsed;
+    }
+
+    private static bool IsAdministrator()
+    {
+        using var identity = WindowsIdentity.GetCurrent();
+        return new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator);
     }
 }
