@@ -589,7 +589,7 @@ class MainActivity : ComponentActivity() {
             selectedHostIp = connectedIp
             wifiConnecting = false
             wifiConnected = true
-            wifiStatus = "Connected to Windows over Wi-Fi ($connectedIp)."
+            wifiStatus = "Connected to Windows ($connectedIp). Waiting for virtual screen… (Ensure Windows AShare is running as administrator.)"
           }
 
           runBinarySessionLoop(tlsSocket, input, output, "Wi-Fi")

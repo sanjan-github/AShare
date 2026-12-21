@@ -353,10 +353,10 @@ public partial class MainWindow : Window
 
     private async Task TryStartWifiStreamingIfDisplayActiveAsync()
     {
-        var display = await EnsureVirtualDisplayActiveAsync();
+        var (display, error) = await EnsureVirtualDisplayActiveAsync();
         if (display is null)
         {
-            WifiStatus.Text = "Phone connected over Wi-Fi, but virtual screen is off. Click Restart AShare as administrator, then Turn screen on.";
+            WifiStatus.Text = error ?? "Phone connected over Wi-Fi, but virtual screen is off.";
             return;
         }
 
@@ -376,12 +376,12 @@ public partial class MainWindow : Window
         WifiStatus.Text = $"Streaming virtual screen ({activeDisplay.Width}×{activeDisplay.Height} @ {activeDisplay.RefreshRate} fps) over Wi-Fi.";
     }
 
-    private async Task<DisplayBounds?> EnsureVirtualDisplayActiveAsync()
+    private async Task<(DisplayBounds? Display, string? Error)> EnsureVirtualDisplayActiveAsync()
     {
         var display = VirtualDisplayLocator.FindVirtualDisplay();
         if (display is not null)
         {
-            return display;
+            return (display, null);
         }
 
         try
@@ -394,23 +394,27 @@ public partial class MainWindow : Window
                 if (display is not null)
                 {
                     await RefreshDriverStatusAsync("Virtual screen is on. Arrange it in Windows Display settings.");
-                    return display;
+                    return (display, null);
                 }
             }
-            return null;
+            return (null, "Windows did not attach the virtual screen in time. Click Turn screen on and try again.");
         }
-        catch (Exception)
+        catch (UnauthorizedAccessException)
         {
-            return null;
+            return (null, "AShare needs administrator permission to turn on the virtual screen. Click 'Restart AShare as administrator' above.");
+        }
+        catch (Exception exception)
+        {
+            return (null, $"Could not turn on virtual screen: {exception.Message}");
         }
     }
 
     private async Task TryStartStreamingIfDisplayActiveAsync()
     {
-        var display = await EnsureVirtualDisplayActiveAsync();
+        var (display, error) = await EnsureVirtualDisplayActiveAsync();
         if (display is null)
         {
-            PhoneStatus.Text = "Phone connected, but virtual screen is off. Click Restart AShare as administrator, then Turn screen on.";
+            PhoneStatus.Text = error ?? "Phone connected, but virtual screen is off.";
             return;
         }
 
