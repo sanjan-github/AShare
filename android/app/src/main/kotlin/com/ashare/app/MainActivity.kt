@@ -112,6 +112,7 @@ class MainActivity : ComponentActivity() {
   @Volatile private var lastSentClipText = ""
   @Volatile private var lastSentClipTimeMs = 0L
   private var promptedWifiOnLaunch = false
+  private var notificationPermissionAsked = false
 
   private var connectionStatus by mutableStateOf("Waiting for USB connection")
   private var usbDebugState by mutableStateOf<UsbDebuggingState?>(null)
@@ -186,11 +187,6 @@ class MainActivity : ComponentActivity() {
     onboardingSeen = prefs.getBoolean(PREF_ONBOARDING_SEEN, false)
 
     refreshWifiState()
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-      checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-    ) {
-      notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-    }
     val filter = IntentFilter().apply {
       addAction(SessionNotification.ACTION_TOGGLE_AUDIO)
       addAction(SessionNotification.ACTION_DISCONNECT)
@@ -376,13 +372,19 @@ class MainActivity : ComponentActivity() {
                     }
                     Spacer(Modifier.height(8.dp))
                     Text(
-                      "1. Scan the QR code from AShare on Windows for Wi-Fi display, or plug in a USB cable.",
+                      "1. On Windows, choose Second Screen and show its QR code. Tap Scan QR code here. Both devices must use the same Wi-Fi or hotspot.",
                       style = MaterialTheme.typography.bodyMedium,
                       color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Spacer(Modifier.height(5.dp))
                     Text(
-                      "2. Open Settings anytime to choose Light, Dark, or AMOLED black theme and audio output.",
+                      "2. If scanning is not convenient, enter the 6-digit code shown on Windows. USB is another option: turn on USB debugging, connect the cable, then tap Connect USB phone on Windows.",
+                      style = MaterialTheme.typography.bodyMedium,
+                      color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.height(5.dp))
+                    Text(
+                      "Settings has audio output and theme options.",
                       style = MaterialTheme.typography.bodyMedium,
                       color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -656,6 +658,11 @@ class MainActivity : ComponentActivity() {
                       Text(
                         if (shareOnlySession) "Clipboard sync & file drop ready (single laptop screen kept)."
                         else "Clipboard sync & file sharing ready.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                      )
+                      Text(
+                        "Allow notifications to keep session controls available when AShare is in the background.",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                       )
@@ -1198,6 +1205,19 @@ class MainActivity : ComponentActivity() {
     setAudioRouteFromPhone(if (audioMode == 1) 0 else 1)
   }
 
+  private fun requestSessionNotificationIfNeeded() {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+      checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+    ) {
+      if (!notificationPermissionAsked) {
+        notificationPermissionAsked = true
+        notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+      }
+      return
+    }
+    SessionNotification.show(this, activeTransport, audioMode, shareOnlySession)
+  }
+
   private fun setAudioRouteFromPhone(mode: Int) {
     audioMode = mode
     if (mode == 1) {
@@ -1567,7 +1587,7 @@ class MainActivity : ComponentActivity() {
       sessionActiveUi = true
       flushPendingSharesIfConnected()
     }
-    SessionNotification.show(this, transport, audioMode, shareOnlySession)
+    runOnUiThread(::requestSessionNotificationIfNeeded)
     var pingScheduler: ScheduledExecutorService? = null
     try {
       pingScheduler = Executors.newSingleThreadScheduledExecutor()
