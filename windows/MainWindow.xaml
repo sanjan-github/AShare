@@ -184,11 +184,13 @@
               <TextBlock x:Name="ControlStatus"
                          Text="Use your laptop mouse and keyboard on your phone over USB or Wireless debugging."
                          Margin="0,5,0,13" FontSize="13" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap"/>
-              <StackPanel Orientation="Horizontal" Margin="0,0,0,13">
-                <RadioButton x:Name="ControlModeMirrorRadio" Content="Mirror + Control" GroupName="ControlMode"
-                             IsChecked="True" Checked="ControlModeRadio_Checked" Margin="0,0,21,0" TabIndex="8"/>
-                <RadioButton x:Name="ControlModeInputOnlyRadio" Content="Mouse &amp; Keyboard only" GroupName="ControlMode"
-                             Checked="ControlModeRadio_Checked" TabIndex="9"/>
+              <StackPanel Margin="0,0,0,13">
+                <RadioButton x:Name="ControlModeMirrorRadio" Content="Mirror + Control (no Alt)" GroupName="ControlMode"
+                             IsChecked="True" Checked="ControlModeRadio_Checked" Margin="0,0,0,8" TabIndex="8"/>
+                <RadioButton x:Name="ControlModeAltCaptureRadio" Content="Mouse &amp; Keyboard only (Alt capture)" GroupName="ControlMode"
+                             Checked="ControlModeRadio_Checked" Margin="0,0,0,8" TabIndex="9"/>
+                <RadioButton x:Name="ControlModeInputOnlyRadio" Content="Mouse &amp; Keyboard only (Seamless edge)" GroupName="ControlMode"
+                             Checked="ControlModeRadio_Checked" TabIndex="10"/>
               </StackPanel>
               <StackPanel x:Name="ControlEdgePanel" Margin="0,0,0,13" Visibility="Collapsed">
                 <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
@@ -208,10 +210,11 @@
                   <TextBlock Grid.Column="0" Text="Mouse speed:" VerticalAlignment="Center" FontSize="13"
                              Foreground="{DynamicResource TextMutedBrush}"/>
                   <ComboBox x:Name="ControlSpeedCombo" Grid.Column="2" SelectionChanged="ControlSpeedCombo_SelectionChanged">
-                    <ComboBoxItem Content="0.75x (Slow)" Tag="0.75"/>
-                    <ComboBoxItem Content="1.0x (Default)" Tag="1.0"/>
+                    <ComboBoxItem Content="0.35x (High-DPI mouse)" Tag="0.35"/>
+                    <ComboBoxItem Content="0.5x (Recommended)" Tag="0.5"/>
+                    <ComboBoxItem Content="0.75x (Medium)" Tag="0.75"/>
+                    <ComboBoxItem Content="1.0x (Standard)" Tag="1.0"/>
                     <ComboBoxItem Content="1.5x (Fast)" Tag="1.5"/>
-                    <ComboBoxItem Content="2.0x (Faster)" Tag="2.0"/>
                   </ComboBox>
                 </Grid>
               </StackPanel>

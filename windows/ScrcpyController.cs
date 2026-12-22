@@ -11,7 +11,7 @@ internal enum ScrcpyControlMode
 }
 
 /// <summary>
-/// Manages launching, monitoring, and stopping scrcpy in Mirror + Control mode.
+/// Manages launching, monitoring, and stopping scrcpy in Mirror + Control and Alt-capture Mouse &amp; Keyboard modes.
 /// </summary>
 internal sealed class ScrcpyController
 {

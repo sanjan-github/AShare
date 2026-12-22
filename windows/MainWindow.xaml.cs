@@ -34,8 +34,9 @@ public partial class MainWindow : Window
         public int PreferredFps { get; set; } = 60;
         public byte PreferredAudioRoute { get; set; } = 0;
         public bool OnboardingDismissed { get; set; }
+        public string ControlPhoneMode { get; set; } = "mirror";
         public string ControlPhoneEdge { get; set; } = "right";
-        public string ControlPhoneSpeed { get; set; } = "1.0";
+        public string ControlPhoneSpeed { get; set; } = "0.5";
     }
 
     private sealed record ThemePalette(
@@ -235,6 +236,19 @@ public partial class MainWindow : Window
             SyncAudioRouteRadio(settings.PreferredAudioRoute);
             RememberChoiceCheckBox.IsChecked = settings.RememberLastMode;
             FirstLaunchGuideCard.Visibility = settings.OnboardingDismissed ? Visibility.Collapsed : Visibility.Visible;
+            if (string.Equals(settings.ControlPhoneMode, "alt", StringComparison.OrdinalIgnoreCase))
+            {
+                ControlModeAltCaptureRadio.IsChecked = true;
+            }
+            else if (string.Equals(settings.ControlPhoneMode, "seamless", StringComparison.OrdinalIgnoreCase))
+            {
+                ControlModeInputOnlyRadio.IsChecked = true;
+            }
+            else
+            {
+                ControlModeMirrorRadio.IsChecked = true;
+            }
+
             if (string.Equals(settings.ControlPhoneEdge, "left", StringComparison.OrdinalIgnoreCase))
             {
                 ControlEdgeLeftRadio.IsChecked = true;
@@ -662,9 +676,9 @@ public partial class MainWindow : Window
             item.Tag is string raw &&
             double.TryParse(raw, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var parsed))
         {
-            return Math.Clamp(parsed, 0.25, 4.0);
+            return Math.Clamp(parsed, 0.2, 4.0);
         }
-        return 1.0;
+        return 0.5;
     }
 
     private void UpdateControlModeHint()
@@ -674,25 +688,40 @@ public partial class MainWindow : Window
             return;
         }
 
-        var isInputOnly = ControlModeInputOnlyRadio?.IsChecked == true;
-        ControlEdgePanel.Visibility = isInputOnly ? Visibility.Visible : Visibility.Collapsed;
-        if (isInputOnly)
+        var isSeamless = ControlModeInputOnlyRadio?.IsChecked == true;
+        var isAltCapture = ControlModeAltCaptureRadio?.IsChecked == true;
+        ControlEdgePanel.Visibility = isSeamless ? Visibility.Visible : Visibility.Collapsed;
+        if (isSeamless)
         {
             var edgeName = GetSelectedPhoneEdge() == PhoneScreenEdge.Right ? "right" : "left";
             var returnDirection = GetSelectedPhoneEdge() == PhoneScreenEdge.Right ? "left" : "right";
             ControlAltHint.Text =
-                $"Move mouse past the {edgeName} edge of Windows to control your phone, and move {returnDirection} off your phone edge to return. Keys: Esc = Back • Win = Home • Win+Tab = Recent apps (Ctrl+Alt+Esc emergency exit).";
+                $"Move mouse past the {edgeName} edge of Windows to control your phone, and push {returnDirection} past your phone edge to return. Keys: Esc = Back • Win = Home • Win+Tab = Recent apps (Ctrl+Alt+Esc emergency exit).";
+        }
+        else if (isAltCapture)
+        {
+            ControlAltHint.Text =
+                "Click inside the AShare control window to send mouse & keyboard smoothly to your phone. Keys: Alt = release mouse to Windows • Win = Home • Win+Tab = Recent apps • Alt+B = Back.";
         }
         else
         {
             ControlAltHint.Text =
-                "Move your mouse freely in and out of the phone window without pressing Alt. Keys & mouse: Shift+Right-click = Back • Win = Home • Win+Tab = Recent apps.";
+                "Move your mouse freely in and out of the phone window without pressing Alt. Shortcuts: Shift+Right-click (or Alt+B) = Back • Win = Home • Win+Tab = Recent apps.";
         }
     }
 
     private void ControlModeRadio_Checked(object sender, RoutedEventArgs e)
     {
         UpdateControlModeHint();
+        if (!IsLoaded || isApplyingSettingsUi)
+        {
+            return;
+        }
+
+        settings.ControlPhoneMode = ControlModeAltCaptureRadio?.IsChecked == true
+            ? "alt"
+            : ControlModeInputOnlyRadio?.IsChecked == true ? "seamless" : "mirror";
+        SaveSettings();
     }
 
     private void ControlEdgeRadio_Checked(object sender, RoutedEventArgs e)
@@ -745,6 +774,7 @@ public partial class MainWindow : Window
         StartControlButton.IsEnabled = !running;
         StopControlButton.IsEnabled = running;
         ControlModeMirrorRadio.IsEnabled = !running;
+        ControlModeAltCaptureRadio.IsEnabled = !running;
         ControlModeInputOnlyRadio.IsEnabled = !running;
         ControlDeviceCombo.IsEnabled = !running;
         RefreshDevicesButton.IsEnabled = !running;
@@ -847,13 +877,13 @@ public partial class MainWindow : Window
 
         StartControlButton.IsEnabled = false;
         ControlModeMirrorRadio.IsEnabled = false;
+        ControlModeAltCaptureRadio.IsEnabled = false;
         ControlModeInputOnlyRadio.IsEnabled = false;
         ControlDeviceCombo.IsEnabled = false;
         RefreshDevicesButton.IsEnabled = false;
 
-        var mode = ControlModeInputOnlyRadio.IsChecked == true
-            ? ScrcpyControlMode.MouseAndKeyboardOnly
-            : ScrcpyControlMode.MirrorAndControl;
+        var isAltCapture = ControlModeAltCaptureRadio.IsChecked == true;
+        var isSeamless = ControlModeInputOnlyRadio.IsChecked == true;
 
         try
         {
@@ -861,18 +891,24 @@ public partial class MainWindow : Window
                 Dispatcher.BeginInvoke(() => ControlStatus.Text = msg));
 
             ControlStatus.Text = "Starting phone control…";
-            if (mode == ScrcpyControlMode.MouseAndKeyboardOnly)
+            if (isSeamless)
             {
                 var edge = GetSelectedPhoneEdge();
                 await seamlessBridge.StartAsync(scrcpyExe, selectedDevice.Serial, edge, GetSelectedPhoneSpeed());
                 var edgeName = edge == PhoneScreenEdge.Right ? "right" : "left";
                 var returnDirection = edge == PhoneScreenEdge.Right ? "left" : "right";
                 ControlStatus.Text =
-                    $"Seamless control ready — move mouse past the {edgeName} edge of Windows to jump to your phone (move {returnDirection} to return; Esc = Back, Win = Home, Win+Tab = Recent).";
+                    $"Seamless control ready — move mouse past the {edgeName} edge of Windows to jump to your phone (push {returnDirection} to return; Esc = Back, Win = Home, Win+Tab = Recent).";
+            }
+            else if (isAltCapture)
+            {
+                await scrcpyController.StartAsync(scrcpyExe, selectedDevice.Serial, ScrcpyControlMode.MouseAndKeyboardOnly);
+                ControlStatus.Text =
+                    "Separated control ready — click inside the AShare control window to move/type on your phone; press Alt to release your mouse to Windows.";
             }
             else
             {
-                await scrcpyController.StartAsync(scrcpyExe, selectedDevice.Serial, mode);
+                await scrcpyController.StartAsync(scrcpyExe, selectedDevice.Serial, ScrcpyControlMode.MirrorAndControl);
                 ControlStatus.Text =
                     "Mirroring & controlling phone — move mouse freely in and out of the phone window without pressing Alt.";
             }

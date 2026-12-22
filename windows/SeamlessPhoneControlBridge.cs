@@ -23,9 +23,8 @@ internal enum PhoneScreenEdge
 
 /// <summary>
 /// Seamless screen-edge cursor and keyboard handoff for Control Phone (Mouse &amp; Keyboard only).
-/// Runs raw mouse (WM_INPUT) + suppression hooks on a dedicated high-priority Win32 thread,
-/// paces standard 5-byte scrcpy UHID mouse reports at 125 Hz (8 ms), polls live phone rotation,
-/// and maps Escape to universal Android Back (TYPE_BACK_OR_SCREEN_ON).
+/// Zero-allocation unsafe WH_MOUSE_LL / WM_INPUT (Raw Input) on a dedicated AboveNormal Win32 thread,
+/// 125 Hz (8 ms) paced 5-byte scrcpy UHID mouse reports, no live ADB polling, and Esc = universal Android Back.
 /// </summary>
 internal sealed class SeamlessPhoneControlBridge
 {
@@ -35,7 +34,8 @@ internal sealed class SeamlessPhoneControlBridge
     private const ushort KeyboardUhidId = 1;
     private const ushort MouseUhidId = 2;
 
-    private const int ExitEdgeMarginPx = 80;
+    private const int ExitEdgeMarginPx = 240;
+    private const int EntryOffsetPx = 80;
     private const int WriterPaceMs = 8;
 
     private const int WhKeyboardLl = 13;
@@ -87,7 +87,6 @@ internal sealed class SeamlessPhoneControlBridge
     private const ushort MouseMoveAbsolute = 0x0001;
     private const uint NotifyForThisSession = 0;
 
-    // Standard 8-byte USB HID Boot Keyboard report descriptor
     private static readonly byte[] KeyboardReportDesc =
     [
         0x05, 0x01,       // Usage Page (Generic Desktop)
@@ -114,7 +113,6 @@ internal sealed class SeamlessPhoneControlBridge
         0xC0              // End Collection
     ];
 
-    // Standard 5-byte 5-button mouse with 8-bit relative X/Y (-127..127) and V/H wheel (matches scrcpy v5.1)
     private static readonly byte[] MouseReportDesc =
     [
         0x05, 0x01,       // Usage Page (Generic Desktop)
@@ -163,14 +161,18 @@ internal sealed class SeamlessPhoneControlBridge
     private CancellationTokenSource? sessionCts;
     private Thread? writerThread;
     private Task? readerTask;
-    private Task? displayPollTask;
     private string? forwardedPortSpec;
     private string? activeSerial;
 
     private int activeEdgeValue = (int)PhoneScreenEdge.Right;
-    private double speedMultiplier = 1.0;
+    private double speedMultiplier = 0.5;
     private int phoneWidth = 1080;
     private int phoneHeight = 2400;
+
+    private int cachedVsLeft;
+    private int cachedVsTop;
+    private int cachedVsRight = 1919;
+    private int cachedVsHeight = 1080;
 
     private Thread? inputThread;
     private uint inputThreadId;
@@ -181,7 +183,6 @@ internal sealed class SeamlessPhoneControlBridge
     private WndProcDelegate? wndProcDelegate;
     private LowLevelHookProc? mouseHookDelegate;
     private LowLevelHookProc? keyboardHookDelegate;
-    private byte[] rawInputBuffer = new byte[128];
 
     private Window? edgeBadgeWindow;
     private TextBlock? edgeBadgeText;
@@ -217,10 +218,10 @@ internal sealed class SeamlessPhoneControlBridge
 
     public void SetSpeedMultiplier(double multiplier)
     {
-        Volatile.Write(ref speedMultiplier, Math.Clamp(multiplier, 0.25, 4.0));
+        Volatile.Write(ref speedMultiplier, Math.Clamp(multiplier, 0.2, 4.0));
     }
 
-    public async Task StartAsync(string scrcpyExePath, string serial, PhoneScreenEdge edge, double initialSpeedMultiplier = 1.0)
+    public async Task StartAsync(string scrcpyExePath, string serial, PhoneScreenEdge edge, double initialSpeedMultiplier = 0.5)
     {
         if (string.IsNullOrWhiteSpace(serial))
         {
@@ -245,13 +246,14 @@ internal sealed class SeamlessPhoneControlBridge
 
             stopRequested = false;
             Volatile.Write(ref activeEdgeValue, (int)edge);
-            Volatile.Write(ref speedMultiplier, Math.Clamp(initialSpeedMultiplier, 0.25, 4.0));
+            Volatile.Write(ref speedMultiplier, Math.Clamp(initialSpeedMultiplier, 0.2, 4.0));
             activeSerial = serial;
             Interlocked.Exchange(ref pendingDx, 0);
             Interlocked.Exchange(ref pendingDy, 0);
             Interlocked.Exchange(ref sharedButtons, 0);
             while (immediatePackets.TryDequeue(out _)) { }
 
+            // Query current orientation/size once at session start; do not poll ADB while mouse input is active.
             var (w, h) = await QueryPhoneScreenSizeAsync(serial);
             Volatile.Write(ref phoneWidth, w);
             Volatile.Write(ref phoneHeight, h);
@@ -333,7 +335,6 @@ internal sealed class SeamlessPhoneControlBridge
             PrepareEdgeBadgeOnUiThread();
             StartWriterThread(stream, cts.Token);
             readerTask = Task.Run(() => RunReaderLoopAsync(stream, proc, stdoutBuilder, stderrBuilder, outputLock, cts.Token));
-            displayPollTask = Task.Run(() => PollDisplayBoundsAsync(serial, cts.Token));
             StartDedicatedInputThread();
         }
         catch
@@ -377,7 +378,7 @@ internal sealed class SeamlessPhoneControlBridge
         }
         catch (Exception)
         {
-            // Fall back to wm size when dumpsys window displays is unavailable.
+            // Fall back to wm size.
         }
 
         try
@@ -397,37 +398,10 @@ internal sealed class SeamlessPhoneControlBridge
         }
         catch (Exception)
         {
-            // Fall back to default dimensions when wm size is unavailable.
+            // Default portrait bounds.
         }
 
         return (1080, 2400);
-    }
-
-    private async Task PollDisplayBoundsAsync(string serial, CancellationToken token)
-    {
-        while (!token.IsCancellationRequested)
-        {
-            try
-            {
-                await Task.Delay(1500, token);
-                var (w, h) = await QueryPhoneScreenSizeAsync(serial);
-                var prevW = Volatile.Read(ref phoneWidth);
-                var prevH = Volatile.Read(ref phoneHeight);
-                if (w != prevW || h != prevH)
-                {
-                    Volatile.Write(ref phoneWidth, w);
-                    Volatile.Write(ref phoneHeight, h);
-                }
-            }
-            catch (OperationCanceledException)
-            {
-                break;
-            }
-            catch (Exception)
-            {
-                // Non-fatal transient ADB failure; try again on next tick.
-            }
-        }
     }
 
     private static int AllocateLoopbackPort()
@@ -613,6 +587,15 @@ internal sealed class SeamlessPhoneControlBridge
         _ = Application.Current?.Dispatcher.BeginInvoke(() => SessionEnded?.Invoke(errorMessage));
     }
 
+    private void UpdateCachedScreenBounds()
+    {
+        cachedVsLeft = GetSystemMetrics(SmXVirtualScreen);
+        cachedVsTop = GetSystemMetrics(SmYVirtualScreen);
+        var vsWidth = Math.Max(1, GetSystemMetrics(SmCxVirtualScreen));
+        cachedVsHeight = Math.Max(1, GetSystemMetrics(SmCyVirtualScreen));
+        cachedVsRight = cachedVsLeft + vsWidth - 1;
+    }
+
     private void StartDedicatedInputThread()
     {
         using var ready = new ManualResetEventSlim(false);
@@ -627,6 +610,8 @@ internal sealed class SeamlessPhoneControlBridge
 
             try
             {
+                UpdateCachedScreenBounds();
+
                 var cxCursor = Math.Max(16, GetSystemMetrics(SmCxCursor));
                 var cyCursor = Math.Max(16, GetSystemMetrics(SmCyCursor));
                 var planeBytes = ((cxCursor + 7) / 8) * cyCursor;
@@ -796,6 +781,12 @@ internal sealed class SeamlessPhoneControlBridge
                 }
                 return DefWindowProcW(hwnd, msg, wParam, lParam);
             case WmDisplayChange:
+                UpdateCachedScreenBounds();
+                if (isControllingPhone)
+                {
+                    ExitPhoneControl(0.5);
+                }
+                return IntPtr.Zero;
             case WmWtsSessionChange:
                 if (isControllingPhone)
                 {
@@ -809,50 +800,31 @@ internal sealed class SeamlessPhoneControlBridge
         }
     }
 
-    private void ProcessRawInputMessage(IntPtr hRawInput)
+    private unsafe void ProcessRawInputMessage(IntPtr hRawInput)
     {
-        var headerSize = (uint)Marshal.SizeOf<RawInputHeader>();
-        uint dataSize = 0;
-        if (GetRawInputData(hRawInput, RidInput, IntPtr.Zero, ref dataSize, headerSize) != 0 || dataSize == 0)
+        // Fast single-call stackalloc read (zero heap allocations, zero GCHandle)
+        byte* buf = stackalloc byte[64];
+        uint dataSize = 64;
+        var headerSize = (uint)sizeof(RawInputHeader);
+        var copied = GetRawInputDataPtr(hRawInput, RidInput, (IntPtr)buf, ref dataSize, headerSize);
+        if (copied == uint.MaxValue || copied < (uint)sizeof(RawInputMousePacket))
         {
             return;
         }
 
-        if (rawInputBuffer.Length < dataSize)
-        {
-            rawInputBuffer = new byte[(int)dataSize];
-        }
-
-        var copied = GetRawInputData(hRawInput, RidInput, rawInputBuffer, ref dataSize, headerSize);
-        if (copied < Marshal.SizeOf<RawInputMousePacket>())
+        RawInputMousePacket* packet = (RawInputMousePacket*)buf;
+        if (packet->header.dwType != RimTypeMouse)
         {
             return;
         }
 
-        var handle = GCHandle.Alloc(rawInputBuffer, GCHandleType.Pinned);
-        RawInputMousePacket packet;
-        try
-        {
-            packet = Marshal.PtrToStructure<RawInputMousePacket>(handle.AddrOfPinnedObject());
-        }
-        finally
-        {
-            handle.Free();
-        }
-
-        if (packet.header.dwType != RimTypeMouse)
+        if ((packet->mouse.usFlags & MouseMoveAbsolute) != 0)
         {
             return;
         }
 
-        // Skip absolute digitizers/RDP pointers; process relative mice & precision touchpads
-        if ((packet.mouse.usFlags & MouseMoveAbsolute) != 0)
-        {
-            return;
-        }
-
-        var rawDx = packet.mouse.lLastX;
-        var rawDy = packet.mouse.lLastY;
+        var rawDx = packet->mouse.lLastX;
+        var rawDy = packet->mouse.lLastY;
         if (rawDx == 0 && rawDy == 0)
         {
             return;
@@ -902,32 +874,26 @@ internal sealed class SeamlessPhoneControlBridge
         Interlocked.Add(ref pendingDy, moveY);
     }
 
-    private IntPtr MouseHookCallback(int nCode, IntPtr wParam, IntPtr lParam)
+    private unsafe IntPtr MouseHookCallback(int nCode, IntPtr wParam, IntPtr lParam)
     {
         if (nCode < 0)
         {
             return CallNextHookEx(mouseHook, nCode, wParam, lParam);
         }
 
-        var hookStruct = Marshal.PtrToStructure<MsLlHookStruct>(lParam);
-        var msg = wParam.ToInt32();
+        MsLlHookStruct* hookStruct = (MsLlHookStruct*)lParam;
+        var msg = (int)wParam;
 
         if (!isControllingPhone)
         {
             if (msg == WmMouseMove && Environment.TickCount64 >= Volatile.Read(ref cooldownUntilTickMs))
             {
-                var vsLeft = GetSystemMetrics(SmXVirtualScreen);
-                var vsTop = GetSystemMetrics(SmYVirtualScreen);
-                var vsWidth = Math.Max(1, GetSystemMetrics(SmCxVirtualScreen));
-                var vsHeight = Math.Max(1, GetSystemMetrics(SmCyVirtualScreen));
-                var vsRight = vsLeft + vsWidth - 1;
                 var edge = (PhoneScreenEdge)Volatile.Read(ref activeEdgeValue);
-
-                var hitRight = edge == PhoneScreenEdge.Right && hookStruct.pt.x >= vsRight;
-                var hitLeft = edge == PhoneScreenEdge.Left && hookStruct.pt.x <= vsLeft;
+                var hitRight = edge == PhoneScreenEdge.Right && hookStruct->pt.x >= cachedVsRight;
+                var hitLeft = edge == PhoneScreenEdge.Left && hookStruct->pt.x <= cachedVsLeft;
                 if (hitRight || hitLeft)
                 {
-                    EnterPhoneControl(hookStruct.pt.y, vsTop, vsHeight);
+                    EnterPhoneControl(hookStruct->pt.y);
                     return (IntPtr)1;
                 }
             }
@@ -937,7 +903,6 @@ internal sealed class SeamlessPhoneControlBridge
         switch (msg)
         {
             case WmMouseMove:
-                // All pointer movement comes directly from WM_INPUT; suppress OS cursor moves
                 return (IntPtr)1;
             case WmLButtonDown:
                 SetButtonMask(0x01, down: true);
@@ -959,21 +924,21 @@ internal sealed class SeamlessPhoneControlBridge
                 return (IntPtr)1;
             case WmXButtonDown:
             {
-                var xBtn = (int)((hookStruct.mouseData >> 16) & 0xFFFF);
+                var xBtn = (int)((hookStruct->mouseData >> 16) & 0xFFFF);
                 if (xBtn == 1) SetButtonMask(0x08, down: true);
                 else if (xBtn == 2) SetButtonMask(0x10, down: true);
                 return (IntPtr)1;
             }
             case WmXButtonUp:
             {
-                var xBtn = (int)((hookStruct.mouseData >> 16) & 0xFFFF);
+                var xBtn = (int)((hookStruct->mouseData >> 16) & 0xFFFF);
                 if (xBtn == 1) SetButtonMask(0x08, down: false);
                 else if (xBtn == 2) SetButtonMask(0x10, down: false);
                 return (IntPtr)1;
             }
             case WmMouseWheel:
             {
-                var delta = unchecked((short)((hookStruct.mouseData >> 16) & 0xFFFF));
+                var delta = unchecked((short)((hookStruct->mouseData >> 16) & 0xFFFF));
                 var notches = (sbyte)Math.Clamp((int)Math.Round(delta / 120.0), -127, 127);
                 if (notches != 0)
                 {
@@ -983,7 +948,7 @@ internal sealed class SeamlessPhoneControlBridge
             }
             case WmMouseHWheel:
             {
-                var delta = unchecked((short)((hookStruct.mouseData >> 16) & 0xFFFF));
+                var delta = unchecked((short)((hookStruct->mouseData >> 16) & 0xFFFF));
                 var notches = (sbyte)Math.Clamp((int)Math.Round(delta / 120.0), -127, 127);
                 if (notches != 0)
                 {
@@ -1004,15 +969,15 @@ internal sealed class SeamlessPhoneControlBridge
         EnqueueImmediateMouseReport(updated, 0, 0, 0, 0);
     }
 
-    private IntPtr KeyboardHookCallback(int nCode, IntPtr wParam, IntPtr lParam)
+    private unsafe IntPtr KeyboardHookCallback(int nCode, IntPtr wParam, IntPtr lParam)
     {
         if (nCode < 0 || !isControllingPhone)
         {
             return CallNextHookEx(keyboardHook, nCode, wParam, lParam);
         }
 
-        var kb = Marshal.PtrToStructure<KbdLlHookStruct>(lParam);
-        var msg = wParam.ToInt32();
+        KbdLlHookStruct* kb = (KbdLlHookStruct*)lParam;
+        var msg = (int)wParam;
         var isDown = msg == WmKeyDown || msg == WmSysKeyDown;
         var isUp = msg == WmKeyUp || msg == WmSysKeyUp;
         if (!isDown && !isUp)
@@ -1020,10 +985,9 @@ internal sealed class SeamlessPhoneControlBridge
             return CallNextHookEx(keyboardHook, nCode, wParam, lParam);
         }
 
-        var vk = (int)kb.vkCode;
-        var isExtended = (kb.flags & 0x01) != 0;
+        var vk = (int)kb->vkCode;
+        var isExtended = (kb->flags & 0x01) != 0;
 
-        // Emergency escape (Ctrl + Alt + Esc) returns cursor to Windows immediately
         if (isDown && vk == 0x1B && (keyModifiers & 0x11) != 0 && (keyModifiers & 0x44) != 0)
         {
             var ph = Math.Max(1, Volatile.Read(ref phoneHeight) - 1);
@@ -1031,7 +995,6 @@ internal sealed class SeamlessPhoneControlBridge
             return (IntPtr)1;
         }
 
-        // Plain Escape sends universal Android Back (TYPE_BACK_OR_SCREEN_ON)
         if (vk == 0x1B)
         {
             if (isDown)
@@ -1076,15 +1039,15 @@ internal sealed class SeamlessPhoneControlBridge
         return (IntPtr)1;
     }
 
-    private void EnterPhoneControl(int entryWinY, int vsTop, int vsHeight)
+    private unsafe void EnterPhoneControl(int entryWinY)
     {
         var pw = Volatile.Read(ref phoneWidth);
         var ph = Volatile.Read(ref phoneHeight);
         var edge = (PhoneScreenEdge)Volatile.Read(ref activeEdgeValue);
 
-        var yNorm = Math.Clamp((entryWinY - vsTop) / (double)Math.Max(1, vsHeight - 1), 0.0, 1.0);
+        var yNorm = Math.Clamp((entryWinY - cachedVsTop) / (double)Math.Max(1, cachedVsHeight - 1), 0.0, 1.0);
         virtualPhoneY = (int)Math.Round(yNorm * (ph - 1));
-        virtualPhoneX = edge == PhoneScreenEdge.Right ? 24 : (pw - 25);
+        virtualPhoneX = edge == PhoneScreenEdge.Right ? EntryOffsetPx : (pw - 1 - EntryOffsetPx);
         carryDx = 0;
         carryDy = 0;
         Interlocked.Exchange(ref pendingDx, 0);
@@ -1094,9 +1057,8 @@ internal sealed class SeamlessPhoneControlBridge
         pressedKeys.Clear();
         escConsumedDown = false;
 
-        // Always anchor on the primary monitor center (avoid multi-monitor DPI seams)
         var primaryMon = MonitorFromPoint(new PointStruct { x = 0, y = 0 }, MonitorDefaultToPrimary);
-        var monInfo = new MonitorInfo { cbSize = (uint)Marshal.SizeOf<MonitorInfo>() };
+        var monInfo = new MonitorInfo { cbSize = (uint)sizeof(MonitorInfo) };
         if (GetMonitorInfoW(primaryMon, ref monInfo))
         {
             anchorX = (monInfo.rcMonitor.left + monInfo.rcMonitor.right) / 2;
@@ -1104,8 +1066,8 @@ internal sealed class SeamlessPhoneControlBridge
         }
         else
         {
-            anchorX = GetSystemMetrics(SmXVirtualScreen) + Math.Max(1, GetSystemMetrics(SmCxVirtualScreen)) / 2;
-            anchorY = vsTop + vsHeight / 2;
+            anchorX = (cachedVsLeft + cachedVsRight) / 2;
+            anchorY = cachedVsTop + cachedVsHeight / 2;
         }
 
         isControllingPhone = true;
@@ -1119,18 +1081,19 @@ internal sealed class SeamlessPhoneControlBridge
         _ = ClipCursor(ref clip);
         _ = SetCursorPos(anchorX, anchorY);
 
-        // Home Android cursor cleanly using chunked 8-bit HID steps (-127..127)
-        using var homing = new MemoryStream(512);
+        // Compact homing sweep (~12 packets total so /dev/uhid drains immediately without stutter)
+        using var homing = new MemoryStream(160);
         var cornerDx = (sbyte)(edge == PhoneScreenEdge.Right ? -127 : 127);
-        for (var i = 0; i < 24; i++)
+        for (var i = 0; i < 8; i++)
         {
             WriteMousePacket(homing, 0, cornerDx, -127, 0, 0);
         }
-        WriteMousePacket(homing, 0, (sbyte)(edge == PhoneScreenEdge.Right ? 12 : -12), 0, 0, 0);
-        var remainingY = virtualPhoneY;
+        WriteMousePacket(homing, 0, (sbyte)(edge == PhoneScreenEdge.Right ? 24 : -24), 0, 0, 0);
+        var scaledTargetY = (int)Math.Round(virtualPhoneY * 0.65);
+        var remainingY = scaledTargetY;
         while (remainingY > 0)
         {
-            var step = (sbyte)Math.Min(24, remainingY);
+            var step = (sbyte)Math.Min(120, remainingY);
             WriteMousePacket(homing, 0, 0, step, 0, 0);
             remainingY -= step;
         }
@@ -1144,7 +1107,7 @@ internal sealed class SeamlessPhoneControlBridge
                 UpdateEdgeBadgeLabel();
                 edgeBadgeWindow.Top = 16.0;
                 edgeBadgeWindow.Left = edge == PhoneScreenEdge.Right
-                    ? Math.Max(16.0, SystemParameters.WorkArea.Right - 310)
+                    ? Math.Max(16.0, SystemParameters.WorkArea.Right - 360)
                     : SystemParameters.WorkArea.Left + 16;
                 edgeBadgeWindow.Show();
             }
@@ -1155,7 +1118,7 @@ internal sealed class SeamlessPhoneControlBridge
     private void ExitPhoneControl(double yNorm)
     {
         isControllingPhone = false;
-        Volatile.Write(ref cooldownUntilTickMs, Environment.TickCount64 + 200);
+        Volatile.Write(ref cooldownUntilTickMs, Environment.TickCount64 + 260);
         carryDx = 0;
         carryDy = 0;
         Interlocked.Exchange(ref pendingDx, 0);
@@ -1179,7 +1142,6 @@ internal sealed class SeamlessPhoneControlBridge
             writerWakeEvent.Set();
         }
 
-        // Release ClipCursor BEFORE calling SetCursorPos so return coordinate is not clamped
         _ = ClipCursor(IntPtr.Zero);
 
         if (nativeHwnd != IntPtr.Zero)
@@ -1187,15 +1149,9 @@ internal sealed class SeamlessPhoneControlBridge
             _ = SetWindowPos(nativeHwnd, new IntPtr(-1), -32000, -32000, 64, 64, SwpNoActivate | SwpHideWindow);
         }
 
-        var vsLeft = GetSystemMetrics(SmXVirtualScreen);
-        var vsTop = GetSystemMetrics(SmYVirtualScreen);
-        var vsWidth = Math.Max(1, GetSystemMetrics(SmCxVirtualScreen));
-        var vsHeight = Math.Max(1, GetSystemMetrics(SmCyVirtualScreen));
-        var vsRight = vsLeft + vsWidth - 1;
         var edge = (PhoneScreenEdge)Volatile.Read(ref activeEdgeValue);
-
-        var returnX = edge == PhoneScreenEdge.Right ? vsRight - 14 : vsLeft + 14;
-        var returnY = vsTop + (int)Math.Round(Math.Clamp(yNorm, 0.0, 1.0) * Math.Max(1, vsHeight - 1));
+        var returnX = edge == PhoneScreenEdge.Right ? cachedVsRight - 24 : cachedVsLeft + 24;
+        var returnY = cachedVsTop + (int)Math.Round(Math.Clamp(yNorm, 0.0, 1.0) * Math.Max(1, cachedVsHeight - 1));
         _ = SetCursorPos(returnX, returnY);
 
         _ = Application.Current?.Dispatcher.BeginInvoke(() =>
@@ -1267,8 +1223,8 @@ internal sealed class SeamlessPhoneControlBridge
         }
         var edge = (PhoneScreenEdge)Volatile.Read(ref activeEdgeValue);
         edgeBadgeText.Text = edge == PhoneScreenEdge.Right
-            ? "Controlling phone (Esc=Back, Win=Home) — move left to return"
-            : "Controlling phone (Esc=Back, Win=Home) — move right to return";
+            ? "Phone active (Esc=Back • Win=Home) — push left to return"
+            : "Phone active (Esc=Back • Win=Home) — push right to return";
     }
 
     private void EnqueueImmediateMouseReport(byte buttons, sbyte dx, sbyte dy, sbyte vWheel, sbyte hWheel)
@@ -1364,15 +1320,9 @@ internal sealed class SeamlessPhoneControlBridge
         }
     }
 
-    private static void OnUnhandledSafetyCleanup(object? sender, EventArgs e)
-    {
-        _ = ClipCursor(IntPtr.Zero);
-    }
+    private static void OnUnhandledSafetyCleanup(object? sender, EventArgs e) => _ = ClipCursor(IntPtr.Zero);
 
-    private static void OnDispatcherUnhandledExceptionCleanup(object sender, DispatcherUnhandledExceptionEventArgs e)
-    {
-        _ = ClipCursor(IntPtr.Zero);
-    }
+    private static void OnDispatcherUnhandledExceptionCleanup(object sender, DispatcherUnhandledExceptionEventArgs e) => _ = ClipCursor(IntPtr.Zero);
 
     private async Task CleanupInternalAsync()
     {
@@ -1408,12 +1358,6 @@ internal sealed class SeamlessPhoneControlBridge
         {
             try { await readerTask; } catch (Exception) { }
             readerTask = null;
-        }
-
-        if (displayPollTask is not null)
-        {
-            try { await displayPollTask; } catch (Exception) { }
-            displayPollTask = null;
         }
 
         if (serverProcess is not null)
@@ -1452,39 +1396,39 @@ internal sealed class SeamlessPhoneControlBridge
     {
         switch (vk)
         {
-            case 0xA2: bit = 0x01; return true; // LControl
-            case 0xA0: bit = 0x02; return true; // LShift
-            case 0xA4: bit = 0x04; return true; // LAlt
-            case 0x5B: bit = 0x08; return true; // LWin
-            case 0xA3: bit = 0x10; return true; // RControl
-            case 0xA1: bit = 0x20; return true; // RShift
-            case 0xA5: bit = 0x40; return true; // RAlt
-            case 0x5C: bit = 0x80; return true; // RWin
-            case 0x11: bit = (byte)(isExtended ? 0x10 : 0x01); return true; // Generic Ctrl
-            case 0x10: bit = 0x02; return true; // Generic Shift
-            case 0x12: bit = (byte)(isExtended ? 0x40 : 0x04); return true; // Generic Alt
+            case 0xA2: bit = 0x01; return true;
+            case 0xA0: bit = 0x02; return true;
+            case 0xA4: bit = 0x04; return true;
+            case 0x5B: bit = 0x08; return true;
+            case 0xA3: bit = 0x10; return true;
+            case 0xA1: bit = 0x20; return true;
+            case 0xA5: bit = 0x40; return true;
+            case 0x5C: bit = 0x80; return true;
+            case 0x11: bit = (byte)(isExtended ? 0x10 : 0x01); return true;
+            case 0x10: bit = 0x02; return true;
+            case 0x12: bit = (byte)(isExtended ? 0x40 : 0x04); return true;
             default: bit = 0; return false;
         }
     }
 
     private static bool TryMapHidUsage(int vk, bool isExtended, out byte usage)
     {
-        if (vk is >= 0x41 and <= 0x5A) // A..Z
+        if (vk is >= 0x41 and <= 0x5A)
         {
             usage = (byte)(0x04 + (vk - 0x41));
             return true;
         }
-        if (vk is >= 0x31 and <= 0x39) // 1..9
+        if (vk is >= 0x31 and <= 0x39)
         {
             usage = (byte)(0x1E + (vk - 0x31));
             return true;
         }
-        if (vk is >= 0x70 and <= 0x7B) // F1..F12
+        if (vk is >= 0x70 and <= 0x7B)
         {
             usage = (byte)(0x3A + (vk - 0x70));
             return true;
         }
-        if (vk is >= 0x61 and <= 0x69) // Numpad 1..9
+        if (vk is >= 0x61 and <= 0x69)
         {
             usage = (byte)(0x59 + (vk - 0x61));
             return true;
@@ -1492,45 +1436,45 @@ internal sealed class SeamlessPhoneControlBridge
 
         usage = vk switch
         {
-            0x30 => 0x27, // 0
-            0x0D => (byte)(isExtended ? 0x58 : 0x28), // Enter / Numpad Enter
-            0x1B => 0x29, // Escape
-            0x08 => 0x2A, // Backspace
-            0x09 => 0x2B, // Tab
-            0x20 => 0x2C, // Space
-            0xBD => 0x2D, // -
-            0xBB => 0x2E, // =
-            0xDB => 0x2F, // [
-            0xDD => 0x30, // ]
-            0xDC => 0x31, // \
-            0xBA => 0x33, // ;
-            0xDE => 0x34, // '
-            0xC0 => 0x35, // `
-            0xBC => 0x36, // ,
-            0xBE => 0x37, // .
-            0xBF => 0x38, // /
-            0x14 => 0x39, // Caps Lock
-            0x2C => 0x46, // PrintScreen
-            0x91 => 0x47, // ScrollLock
-            0x13 => 0x48, // Pause
-            0x2D => 0x49, // Insert
-            0x24 => 0x4A, // Home
-            0x21 => 0x4B, // PageUp
-            0x2E => 0x4C, // Delete
-            0x23 => 0x4D, // End
-            0x22 => 0x4E, // PageDown
-            0x27 => 0x4F, // Right
-            0x25 => 0x50, // Left
-            0x28 => 0x51, // Down
-            0x26 => 0x52, // Up
-            0x90 => 0x53, // NumLock
-            0x6F => 0x54, // Numpad /
-            0x6A => 0x55, // Numpad *
-            0x6D => 0x56, // Numpad -
-            0x6B => 0x57, // Numpad +
-            0x60 => 0x62, // Numpad 0
-            0x6E => 0x63, // Numpad .
-            0x5D => 0x65, // Application / Menu
+            0x30 => 0x27,
+            0x0D => (byte)(isExtended ? 0x58 : 0x28),
+            0x1B => 0x29,
+            0x08 => 0x2A,
+            0x09 => 0x2B,
+            0x20 => 0x2C,
+            0xBD => 0x2D,
+            0xBB => 0x2E,
+            0xDB => 0x2F,
+            0xDD => 0x30,
+            0xDC => 0x31,
+            0xBA => 0x33,
+            0xDE => 0x34,
+            0xC0 => 0x35,
+            0xBC => 0x36,
+            0xBE => 0x37,
+            0xBF => 0x38,
+            0x14 => 0x39,
+            0x2C => 0x46,
+            0x91 => 0x47,
+            0x13 => 0x48,
+            0x2D => 0x49,
+            0x24 => 0x4A,
+            0x21 => 0x4B,
+            0x2E => 0x4C,
+            0x23 => 0x4D,
+            0x22 => 0x4E,
+            0x27 => 0x4F,
+            0x25 => 0x50,
+            0x28 => 0x51,
+            0x26 => 0x52,
+            0x90 => 0x53,
+            0x6F => 0x54,
+            0x6A => 0x55,
+            0x6D => 0x56,
+            0x6B => 0x57,
+            0x60 => 0x62,
+            0x6E => 0x63,
+            0x5D => 0x65,
             _ => 0
         };
         return usage != 0;
@@ -1540,49 +1484,19 @@ internal sealed class SeamlessPhoneControlBridge
     private delegate IntPtr WndProcDelegate(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam);
 
     [StructLayout(LayoutKind.Sequential)]
-    private struct PointStruct
-    {
-        public int x;
-        public int y;
-    }
+    private struct PointStruct { public int x; public int y; }
 
     [StructLayout(LayoutKind.Sequential)]
-    private struct RectStruct
-    {
-        public int left;
-        public int top;
-        public int right;
-        public int bottom;
-    }
+    private struct RectStruct { public int left; public int top; public int right; public int bottom; }
 
     [StructLayout(LayoutKind.Sequential)]
-    private struct MonitorInfo
-    {
-        public uint cbSize;
-        public RectStruct rcMonitor;
-        public RectStruct rcWork;
-        public uint dwFlags;
-    }
+    private struct MonitorInfo { public uint cbSize; public RectStruct rcMonitor; public RectStruct rcWork; public uint dwFlags; }
 
     [StructLayout(LayoutKind.Sequential)]
-    private struct MsLlHookStruct
-    {
-        public PointStruct pt;
-        public uint mouseData;
-        public uint flags;
-        public uint time;
-        public UIntPtr dwExtraInfo;
-    }
+    private struct MsLlHookStruct { public PointStruct pt; public uint mouseData; public uint flags; public uint time; public UIntPtr dwExtraInfo; }
 
     [StructLayout(LayoutKind.Sequential)]
-    private struct KbdLlHookStruct
-    {
-        public uint vkCode;
-        public uint scanCode;
-        public uint flags;
-        public uint time;
-        public UIntPtr dwExtraInfo;
-    }
+    private struct KbdLlHookStruct { public uint vkCode; public uint scanCode; public uint flags; public uint time; public UIntPtr dwExtraInfo; }
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
     private struct WndClassEx
@@ -1602,33 +1516,13 @@ internal sealed class SeamlessPhoneControlBridge
     }
 
     [StructLayout(LayoutKind.Sequential)]
-    private struct MsgStruct
-    {
-        public IntPtr hwnd;
-        public uint message;
-        public IntPtr wParam;
-        public IntPtr lParam;
-        public uint time;
-        public PointStruct pt;
-    }
+    private struct MsgStruct { public IntPtr hwnd; public uint message; public IntPtr wParam; public IntPtr lParam; public uint time; public PointStruct pt; }
 
     [StructLayout(LayoutKind.Sequential)]
-    private struct RawInputDevice
-    {
-        public ushort usUsagePage;
-        public ushort usUsage;
-        public uint dwFlags;
-        public IntPtr hwndTarget;
-    }
+    private struct RawInputDevice { public ushort usUsagePage; public ushort usUsage; public uint dwFlags; public IntPtr hwndTarget; }
 
     [StructLayout(LayoutKind.Sequential)]
-    private struct RawInputHeader
-    {
-        public uint dwType;
-        public uint dwSize;
-        public IntPtr hDevice;
-        public IntPtr wParam;
-    }
+    private struct RawInputHeader { public uint dwType; public uint dwSize; public IntPtr hDevice; public IntPtr wParam; }
 
     [StructLayout(LayoutKind.Explicit)]
     private struct RawMouse
@@ -1643,118 +1537,43 @@ internal sealed class SeamlessPhoneControlBridge
     }
 
     [StructLayout(LayoutKind.Sequential)]
-    private struct RawInputMousePacket
-    {
-        public RawInputHeader header;
-        public RawMouse mouse;
-    }
+    private struct RawInputMousePacket { public RawInputHeader header; public RawMouse mouse; }
 
-    [DllImport("kernel32.dll")]
-    private static extern uint GetCurrentThreadId();
-
-    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
-    private static extern IntPtr GetModuleHandle(string? lpModuleName);
-
-    [DllImport("winmm.dll")]
-    private static extern uint timeBeginPeriod(uint uPeriod);
-
+    [DllImport("kernel32.dll")] private static extern uint GetCurrentThreadId();
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr GetModuleHandle(string? lpModuleName);
+    [DllImport("winmm.dll")] private static extern uint timeBeginPeriod(uint uPeriod);
     private static uint TimeBeginPeriod(uint period) => timeBeginPeriod(period);
-
-    [DllImport("winmm.dll")]
-    private static extern uint timeEndPeriod(uint uPeriod);
-
+    [DllImport("winmm.dll")] private static extern uint timeEndPeriod(uint uPeriod);
     private static uint TimeEndPeriod(uint period) => timeEndPeriod(period);
-
-    [DllImport("user32.dll", SetLastError = true)]
-    private static extern IntPtr SetWindowsHookEx(int idHook, LowLevelHookProc lpfn, IntPtr hMod, uint dwThreadId);
-
-    [DllImport("user32.dll", SetLastError = true)]
-    private static extern bool UnhookWindowsHookEx(IntPtr hhk);
-
-    [DllImport("user32.dll")]
-    private static extern IntPtr CallNextHookEx(IntPtr hhk, int nCode, IntPtr wParam, IntPtr lParam);
-
-    [DllImport("user32.dll")]
-    private static extern int GetSystemMetrics(int nIndex);
-
-    [DllImport("user32.dll")]
-    private static extern IntPtr MonitorFromPoint(PointStruct pt, uint dwFlags);
-
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-    private static extern bool GetMonitorInfoW(IntPtr hMonitor, ref MonitorInfo lpmi);
-
-    [DllImport("user32.dll")]
-    private static extern bool ClipCursor(ref RectStruct lpRect);
-
-    [DllImport("user32.dll")]
-    private static extern bool ClipCursor(IntPtr lpRect);
-
-    [DllImport("user32.dll")]
-    private static extern bool SetCursorPos(int x, int y);
-
-    [DllImport("user32.dll", SetLastError = true)]
-    private static extern IntPtr CreateCursor(IntPtr hInst, int xHotSpot, int yHotSpot, int nWidth, int nHeight, byte[] pvAndPlane, byte[] pvXorPlane);
-
-    [DllImport("user32.dll", SetLastError = true)]
-    private static extern bool DestroyCursor(IntPtr hCursor);
-
+    [DllImport("user32.dll", SetLastError = true)] private static extern IntPtr SetWindowsHookEx(int idHook, LowLevelHookProc lpfn, IntPtr hMod, uint dwThreadId);
+    [DllImport("user32.dll", SetLastError = true)] private static extern bool UnhookWindowsHookEx(IntPtr hhk);
+    [DllImport("user32.dll")] private static extern IntPtr CallNextHookEx(IntPtr hhk, int nCode, IntPtr wParam, IntPtr lParam);
+    [DllImport("user32.dll")] private static extern int GetSystemMetrics(int nIndex);
+    [DllImport("user32.dll")] private static extern IntPtr MonitorFromPoint(PointStruct pt, uint dwFlags);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern bool GetMonitorInfoW(IntPtr hMonitor, ref MonitorInfo lpmi);
+    [DllImport("user32.dll")] private static extern bool ClipCursor(ref RectStruct lpRect);
+    [DllImport("user32.dll")] private static extern bool ClipCursor(IntPtr lpRect);
+    [DllImport("user32.dll")] private static extern bool SetCursorPos(int x, int y);
+    [DllImport("user32.dll", SetLastError = true)] private static extern IntPtr CreateCursor(IntPtr hInst, int xHotSpot, int yHotSpot, int nWidth, int nHeight, byte[] pvAndPlane, byte[] pvXorPlane);
+    [DllImport("user32.dll", SetLastError = true)] private static extern bool DestroyCursor(IntPtr hCursor);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)] private static extern IntPtr RegisterClassExW(ref WndClassEx lpwcx);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern bool UnregisterClassW(string lpClassName, IntPtr hInstance);
     [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-    private static extern IntPtr RegisterClassExW(ref WndClassEx lpwcx);
-
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-    private static extern bool UnregisterClassW(string lpClassName, IntPtr hInstance);
-
-    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-    private static extern IntPtr CreateWindowExW(
-        uint dwExStyle, string lpClassName, string lpWindowName, uint dwStyle,
-        int x, int y, int nWidth, int nHeight,
-        IntPtr hWndParent, IntPtr hMenu, IntPtr hInstance, IntPtr lpParam);
-
-    [DllImport("user32.dll")]
-    private static extern bool DestroyWindow(IntPtr hWnd);
-
-    [DllImport("user32.dll")]
-    private static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
-
-    [DllImport("user32.dll")]
-    private static extern bool SetLayeredWindowAttributes(IntPtr hwnd, uint crKey, byte bAlpha, uint dwFlags);
-
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-    private static extern IntPtr DefWindowProcW(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
-
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-    private static extern int GetMessageW(out MsgStruct lpMsg, IntPtr hWnd, uint wMsgFilterMin, uint wMsgFilterMax);
-
-    [DllImport("user32.dll")]
-    private static extern bool TranslateMessage(ref MsgStruct lpMsg);
-
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-    private static extern IntPtr DispatchMessageW(ref MsgStruct lpMsg);
-
-    [DllImport("user32.dll")]
-    private static extern bool PostThreadMessageW(uint idThread, uint msg, IntPtr wParam, IntPtr lParam);
-
-    [DllImport("user32.dll", SetLastError = true)]
-    private static extern bool RegisterRawInputDevices(RawInputDevice[] pRawInputDevices, uint uiNumDevices, uint cbSize);
-
-    [DllImport("user32.dll", SetLastError = true)]
-    private static extern uint GetRawInputData(IntPtr hRawInput, uint uiCommand, IntPtr pData, ref uint pcbSize, uint cbSizeHeader);
-
-    [DllImport("user32.dll", SetLastError = true)]
-    private static extern uint GetRawInputData(IntPtr hRawInput, uint uiCommand, [Out] byte[] pData, ref uint pcbSize, uint cbSizeHeader);
-
-    [DllImport("user32.dll")]
-    private static extern int GetWindowLong(IntPtr hWnd, int nIndex);
-
-    [DllImport("user32.dll")]
-    private static extern int SetWindowLong(IntPtr hWnd, int nIndex, int dwNewLong);
-
-    [DllImport("user32.dll", SetLastError = true)]
-    private static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int x, int y, int cx, int cy, uint uFlags);
-
-    [DllImport("wtsapi32.dll", SetLastError = true)]
-    private static extern bool WTSRegisterSessionNotification(IntPtr hWnd, uint dwFlags);
-
-    [DllImport("wtsapi32.dll")]
-    private static extern bool WTSUnRegisterSessionNotification(IntPtr hWnd);
+    private static extern IntPtr CreateWindowExW(uint dwExStyle, string lpClassName, string lpWindowName, uint dwStyle, int x, int y, int nWidth, int nHeight, IntPtr hWndParent, IntPtr hMenu, IntPtr hInstance, IntPtr lpParam);
+    [DllImport("user32.dll")] private static extern bool DestroyWindow(IntPtr hWnd);
+    [DllImport("user32.dll")] private static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+    [DllImport("user32.dll")] private static extern bool SetLayeredWindowAttributes(IntPtr hwnd, uint crKey, byte bAlpha, uint dwFlags);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr DefWindowProcW(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetMessageW(out MsgStruct lpMsg, IntPtr hWnd, uint wMsgFilterMin, uint wMsgFilterMax);
+    [DllImport("user32.dll")] private static extern bool TranslateMessage(ref MsgStruct lpMsg);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr DispatchMessageW(ref MsgStruct lpMsg);
+    [DllImport("user32.dll")] private static extern bool PostThreadMessageW(uint idThread, uint msg, IntPtr wParam, IntPtr lParam);
+    [DllImport("user32.dll", SetLastError = true)] private static extern bool RegisterRawInputDevices(RawInputDevice[] pRawInputDevices, uint uiNumDevices, uint cbSize);
+    [DllImport("user32.dll", EntryPoint = "GetRawInputData", SetLastError = true)]
+    private static extern uint GetRawInputDataPtr(IntPtr hRawInput, uint uiCommand, IntPtr pData, ref uint pcbSize, uint cbSizeHeader);
+    [DllImport("user32.dll")] private static extern int GetWindowLong(IntPtr hWnd, int nIndex);
+    [DllImport("user32.dll")] private static extern int SetWindowLong(IntPtr hWnd, int nIndex, int dwNewLong);
+    [DllImport("user32.dll", SetLastError = true)] private static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int x, int y, int cx, int cy, uint uFlags);
+    [DllImport("wtsapi32.dll", SetLastError = true)] private static extern bool WTSRegisterSessionNotification(IntPtr hWnd, uint dwFlags);
+    [DllImport("wtsapi32.dll")] private static extern bool WTSUnRegisterSessionNotification(IntPtr hWnd);
 }
