@@ -85,5 +85,6 @@
 - [x] Reworked beginner setup docs around Wi-Fi Second Screen, with verified v1.0 asset links, Android APK installation prompts, USB/security notes, file destinations, and recovery tips.
 - [x] Changed Windows release publishing to include the .NET 10 runtime in both the app and service. Built the Windows x64 portable ZIP locally; the Release app build completed with 0 warnings and 0 errors. Inno Setup is not installed here, so no installer was produced.
 - [x] Replaced Control Phone mode labels with plain-language choices, added a two-step explanation to the collapsed wireless connection panel, and renamed file actions to **Send files to phone** / **Open received files**.
+- [x] Fixed the first-launch guide numbering and clarified the Wi-Fi setup, one-time Windows approval, successful connection cue, and what each mode does.
 - [ ] Release readiness follow-up: clean-machine check and publish the self-contained Windows ZIP or a setup installer, and publish a production-signed Android APK. The current public v1.0 release remains unchanged; it has a framework-dependent ZIP/app executable, `app-debug.apk`, and `app-release-unsigned.apk`. A production-signed APK requires the maintainer's release signing key.
 - This workspace has a local .NET 10 SDK in `.dotnet/`; it is ignored by Git.

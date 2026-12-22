@@ -96,15 +96,15 @@
                       Click="DismissGuideButton_Click" Padding="10,5" FontSize="12"/>
             </Grid>
             <TextBlock FontSize="13" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap" Margin="0,0,0,5"
-                       Text="Recommended: choose Second Screen, then scan the Windows QR code on your phone. Both devices must use the same Wi-Fi or hotspot. No USB setup is needed."/>
+                       Text="1. Choose Second Screen. Install AShare on your phone, then scan the QR code shown in the Windows app. Both devices must use the same Wi-Fi or hotspot. No USB setup is needed."/>
             <TextBlock FontSize="13" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap" Margin="0,0,0,5"
-                       Text="Control Phone lets your laptop mouse and keyboard use your phone. USB is the simplest connection; wireless setup is under Advanced connection."/>
+                       Text="2. Windows may ask once to install AShare's virtual screen and background service. Approve the setup to continue; Windows asks for administrator approval."/>
             <TextBlock FontSize="13" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap" Margin="0,0,0,5"
-                       Text="3. Music Share streams phone audio to your laptop speakers and controls playback."/>
+                       Text="3. When the status says the phone is connected, drag a window past the edge of your laptop screen to show it on your phone."/>
             <TextBlock FontSize="13" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap" Margin="0,0,0,5"
-                       Text="4. Share syncs copied text and transfers files &amp; photos via drag-and-drop without adding a second screen."/>
+                       Text="For mouse and keyboard control, choose Control Phone. USB is simplest; wireless setup is under Advanced connection."/>
             <TextBlock FontSize="13" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap"
-                       Text="5. Open Settings anytime to pick frame rate, audio output, or Light / Dark / AMOLED black theme."/>
+                       Text="Music Share streams phone audio to your laptop. Share sends files and syncs copied text. Settings has display, audio, and theme options."/>
           </StackPanel>
         </Border>
 
