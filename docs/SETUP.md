@@ -55,11 +55,11 @@ AShare turns your Android phone into a low-latency **Second Screen** for Windows
 
 1. Switch to **Control Phone** on Windows.
 2. Pick **Mirror + Control** (phone screen window + seamless mouse/keyboard) or **Mouse & Keyboard only** (virtual UHID mouse & keyboard directly on your phone screen with screen-edge handoff).
-3. If using **Mouse & Keyboard only**, pick **Phone side** (**Right edge** or **Left edge** of your Windows screen).
+3. If using **Mouse & Keyboard only**, pick **Phone side** (**Right edge** or **Left edge** of your Windows screen) and **Mouse speed** (`0.75x`, `1.0x`, `1.5x`, `2.0x`).
 4. Select your device (USB or Wireless debugging) and click **Start control**. On first use, AShare downloads and SHA-256-verifies `scrcpy` v5.1 into `%LocalAppData%\AShare\scrcpy\v5.1`.
-5. **No `Alt` key needed:**
-   - In **Mirror + Control**, move your mouse freely into and out of the phone window to click, drag, scroll, and type (`Shift + Right-click` triggers Android Back).
-   - In **Mouse & Keyboard only**, move your mouse past the chosen Windows screen edge to jump onto your phone screen, and move it back across the matching edge to return seamlessly to Windows (`Ctrl + Alt + Esc` also returns immediately if needed).
+5. **Shortcuts & seamless cursor (no `Alt` key needed):**
+   - **Mirror + Control:** Move your mouse freely into and out of the phone window (`Shift + Right-click` = Back, `Win` = Home, `Win + Tab` = Recent apps).
+   - **Mouse & Keyboard only:** Move your mouse past the chosen Windows screen edge to jump onto your phone screen, and move back across the matching edge to return (`Esc` = Back, `Win` = Home, `Win + Tab` = Recent apps, `Ctrl + Alt + Esc` = emergency exit to Windows).
 5. **Wireless debugging (Android 11+):** Expand **Wireless debugging**, pair once with the pairing IP:port + 6-digit code shown on your phone, then connect using the main Wireless debugging IP:port. **Security warning:** Only enable Wireless debugging on trusted private Wi-Fi and turn it off before joining public Wi-Fi.
 
 ---

@@ -190,13 +190,30 @@
                 <RadioButton x:Name="ControlModeInputOnlyRadio" Content="Mouse &amp; Keyboard only" GroupName="ControlMode"
                              Checked="ControlModeRadio_Checked" TabIndex="9"/>
               </StackPanel>
-              <StackPanel x:Name="ControlEdgePanel" Orientation="Horizontal" Margin="0,0,0,13" Visibility="Collapsed">
-                <TextBlock Text="Phone side:" VerticalAlignment="Center" FontSize="13"
-                           Foreground="{DynamicResource TextMutedBrush}" Margin="0,0,13,0"/>
-                <RadioButton x:Name="ControlEdgeRightRadio" Content="Right edge" GroupName="ControlEdge"
-                             IsChecked="True" Checked="ControlEdgeRadio_Checked" Margin="0,0,21,0"/>
-                <RadioButton x:Name="ControlEdgeLeftRadio" Content="Left edge" GroupName="ControlEdge"
-                             Checked="ControlEdgeRadio_Checked"/>
+              <StackPanel x:Name="ControlEdgePanel" Margin="0,0,0,13" Visibility="Collapsed">
+                <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
+                  <TextBlock Text="Phone side:" VerticalAlignment="Center" FontSize="13"
+                             Foreground="{DynamicResource TextMutedBrush}" Margin="0,0,13,0"/>
+                  <RadioButton x:Name="ControlEdgeRightRadio" Content="Right edge" GroupName="ControlEdge"
+                               IsChecked="True" Checked="ControlEdgeRadio_Checked" Margin="0,0,21,0"/>
+                  <RadioButton x:Name="ControlEdgeLeftRadio" Content="Left edge" GroupName="ControlEdge"
+                               Checked="ControlEdgeRadio_Checked"/>
+                </StackPanel>
+                <Grid>
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="13"/>
+                    <ColumnDefinition Width="*"/>
+                  </Grid.ColumnDefinitions>
+                  <TextBlock Grid.Column="0" Text="Mouse speed:" VerticalAlignment="Center" FontSize="13"
+                             Foreground="{DynamicResource TextMutedBrush}"/>
+                  <ComboBox x:Name="ControlSpeedCombo" Grid.Column="2" SelectionChanged="ControlSpeedCombo_SelectionChanged">
+                    <ComboBoxItem Content="0.75x (Slow)" Tag="0.75"/>
+                    <ComboBoxItem Content="1.0x (Default)" Tag="1.0"/>
+                    <ComboBoxItem Content="1.5x (Fast)" Tag="1.5"/>
+                    <ComboBoxItem Content="2.0x (Faster)" Tag="2.0"/>
+                  </ComboBox>
+                </Grid>
               </StackPanel>
               <Grid Margin="0,0,0,13">
                 <Grid.ColumnDefinitions>

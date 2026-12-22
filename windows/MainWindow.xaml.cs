@@ -35,6 +35,7 @@ public partial class MainWindow : Window
         public byte PreferredAudioRoute { get; set; } = 0;
         public bool OnboardingDismissed { get; set; }
         public string ControlPhoneEdge { get; set; } = "right";
+        public string ControlPhoneSpeed { get; set; } = "1.0";
     }
 
     private sealed record ThemePalette(
@@ -242,6 +243,15 @@ public partial class MainWindow : Window
             {
                 ControlEdgeRightRadio.IsChecked = true;
             }
+            foreach (ComboBoxItem item in ControlSpeedCombo.Items)
+            {
+                if (string.Equals(item.Tag as string, settings.ControlPhoneSpeed, StringComparison.OrdinalIgnoreCase))
+                {
+                    ControlSpeedCombo.SelectedItem = item;
+                    break;
+                }
+            }
+            ControlSpeedCombo.SelectedIndex = ControlSpeedCombo.SelectedIndex < 0 ? 1 : ControlSpeedCombo.SelectedIndex;
             UpdateControlModeHint();
 
             var initialMode = settings.RememberLastMode && settings.DefaultMode == ModeControlPhone
@@ -646,6 +656,17 @@ public partial class MainWindow : Window
     private PhoneScreenEdge GetSelectedPhoneEdge() =>
         ControlEdgeLeftRadio?.IsChecked == true ? PhoneScreenEdge.Left : PhoneScreenEdge.Right;
 
+    private double GetSelectedPhoneSpeed()
+    {
+        if (ControlSpeedCombo?.SelectedItem is ComboBoxItem item &&
+            item.Tag is string raw &&
+            double.TryParse(raw, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var parsed))
+        {
+            return Math.Clamp(parsed, 0.25, 4.0);
+        }
+        return 1.0;
+    }
+
     private void UpdateControlModeHint()
     {
         if (ControlEdgePanel is null || ControlAltHint is null)
@@ -660,12 +681,12 @@ public partial class MainWindow : Window
             var edgeName = GetSelectedPhoneEdge() == PhoneScreenEdge.Right ? "right" : "left";
             var returnDirection = GetSelectedPhoneEdge() == PhoneScreenEdge.Right ? "left" : "right";
             ControlAltHint.Text =
-                $"Seamless cursor: move your mouse past the {edgeName} edge of Windows to control your phone, and move {returnDirection} off your phone edge to return — no Alt key needed.";
+                $"Move mouse past the {edgeName} edge of Windows to control your phone, and move {returnDirection} off your phone edge to return. Keys: Esc = Back • Win = Home • Win+Tab = Recent apps (Ctrl+Alt+Esc emergency exit).";
         }
         else
         {
             ControlAltHint.Text =
-                "Move your mouse freely in and out of the phone window to control and drag without pressing Alt (Shift + Right-click for Back).";
+                "Move your mouse freely in and out of the phone window without pressing Alt. Keys & mouse: Shift+Right-click = Back • Win = Home • Win+Tab = Recent apps.";
         }
     }
 
@@ -686,6 +707,18 @@ public partial class MainWindow : Window
         SaveSettings();
         seamlessBridge.SetEdge(edge);
         UpdateControlModeHint();
+    }
+
+    private void ControlSpeedCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (!IsLoaded || isApplyingSettingsUi || ControlSpeedCombo.SelectedItem is not ComboBoxItem item || item.Tag is not string raw)
+        {
+            return;
+        }
+
+        settings.ControlPhoneSpeed = raw;
+        SaveSettings();
+        seamlessBridge.SetSpeedMultiplier(GetSelectedPhoneSpeed());
     }
 
     private void HandleControlSessionEnded(string? error)
@@ -831,11 +864,11 @@ public partial class MainWindow : Window
             if (mode == ScrcpyControlMode.MouseAndKeyboardOnly)
             {
                 var edge = GetSelectedPhoneEdge();
-                await seamlessBridge.StartAsync(scrcpyExe, selectedDevice.Serial, edge);
+                await seamlessBridge.StartAsync(scrcpyExe, selectedDevice.Serial, edge, GetSelectedPhoneSpeed());
                 var edgeName = edge == PhoneScreenEdge.Right ? "right" : "left";
                 var returnDirection = edge == PhoneScreenEdge.Right ? "left" : "right";
                 ControlStatus.Text =
-                    $"Seamless control ready — move mouse past the {edgeName} edge of Windows to jump to your phone (move {returnDirection} to return).";
+                    $"Seamless control ready — move mouse past the {edgeName} edge of Windows to jump to your phone (move {returnDirection} to return; Esc = Back, Win = Home, Win+Tab = Recent).";
             }
             else
             {
