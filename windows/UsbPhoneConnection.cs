@@ -24,6 +24,7 @@ internal sealed class UsbPhoneConnection
 
     private readonly SemaphoreSlim connectionLock = new(1, 1);
     private readonly SemaphoreSlim writeLock = new(1, 1);
+    private readonly ShareTransferCoordinator shareCoordinator = new();
     private TcpClient? client;
     private NetworkStream? stream;
     private CancellationTokenSource? monitorCancellation;
@@ -36,8 +37,13 @@ internal sealed class UsbPhoneConnection
 
     public event Action<string>? StatusChanged;
     public event Action<byte>? AudioRouteChanged;
+    public event Action<string>? ClipboardTextReceived;
+    public event Action<ShareTransferProgress>? FileTransferProgress;
+    public event Action<ReceivedShareItem>? FileReceived;
+    public event Action<string>? ShareError;
 
     public bool IsConnected => client is not null;
+    public bool IsShareOnly { get; set; }
 
     public async Task ConnectAsync(Action<string> updateStatus)
     {
@@ -233,6 +239,39 @@ internal sealed class UsbPhoneConnection
         }
     }
 
+    public Task SendSessionModeAsync(byte sessionMode, CancellationToken cancellationToken = default)
+    {
+        IsShareOnly = sessionMode == ShareProtocol.SessionModeShareOnly;
+        return SendFrameAsync(ShareProtocol.FrameTypeSessionMode, [sessionMode], cancellationToken);
+    }
+
+    public Task SendClipboardTextAsync(string text, CancellationToken cancellationToken = default)
+    {
+        var bytes = Encoding.UTF8.GetBytes(text);
+        if (bytes.Length > ShareProtocol.MaxClipboardUtf8Bytes)
+        {
+            throw new InvalidOperationException("Clipboard text exceeds the 1 MB limit.");
+        }
+
+        return SendFrameAsync(ShareProtocol.FrameTypeClipboardText, bytes, cancellationToken);
+    }
+
+    public Task SendFilesAsync(
+        IReadOnlyList<string> filePaths,
+        CancellationToken cancellationToken = default)
+    {
+        if (stream is null)
+        {
+            throw new InvalidOperationException("Connect your phone before sending files.");
+        }
+
+        return shareCoordinator.SendFilesAsync(
+            filePaths,
+            SendFrameAsync,
+            progress => FileTransferProgress?.Invoke(progress),
+            cancellationToken);
+    }
+
     public async Task DisconnectAsync()
     {
         await connectionLock.WaitAsync();
@@ -333,6 +372,16 @@ internal sealed class UsbPhoneConnection
                     }
                     AudioRouteChanged?.Invoke(mode);
                 }
+                else if (ShareProtocol.IsShareFrame(frameType))
+                {
+                    shareCoordinator.EnqueueIncomingFrame(
+                        frameType,
+                        payload,
+                        text => ClipboardTextReceived?.Invoke(text),
+                        progress => FileTransferProgress?.Invoke(progress),
+                        item => FileReceived?.Invoke(item),
+                        err => ShareError?.Invoke(err));
+                }
                 else if (frameType == FrameTypeDisconnect)
                 {
                     throw new IOException("The phone closed the session.");
@@ -403,6 +452,8 @@ internal sealed class UsbPhoneConnection
 
     private async Task DisconnectCoreAsync()
     {
+        IsShareOnly = false;
+        shareCoordinator.AbortAllIncoming();
         await StopStreamerCoreAsync();
 
         var serial = deviceSerial;

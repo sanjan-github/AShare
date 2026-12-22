@@ -15,8 +15,9 @@ internal object SessionNotification {
   const val NOTIFICATION_ID = 3908
   const val ACTION_TOGGLE_AUDIO = "com.ashare.app.ACTION_TOGGLE_AUDIO"
   const val ACTION_DISCONNECT = "com.ashare.app.ACTION_DISCONNECT"
+  const val EXTRA_SEND_CLIPBOARD = "com.ashare.app.EXTRA_SEND_CLIPBOARD"
 
-  fun show(context: Context, transport: String, audioMode: Int) {
+  fun show(context: Context, transport: String, audioMode: Int, shareOnly: Boolean = false) {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
       context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
     ) {
@@ -54,19 +55,37 @@ internal object SessionNotification {
       PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
     )
 
+    val sendClipIntent = PendingIntent.getActivity(
+      context,
+      3,
+      Intent(context, MainActivity::class.java)
+        .putExtra(EXTRA_SEND_CLIPBOARD, true)
+        .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+      PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+    )
+
     val audioLabel = if (audioMode == 1) "Laptop only" else "Phone + Laptop"
-    val notification = Notification.Builder(context, CHANNEL_ID)
+    val builder = Notification.Builder(context, CHANNEL_ID)
       .setSmallIcon(android.R.drawable.ic_media_play)
-      .setContentTitle("AShare • Connected ($transport)")
-      .setContentText("Audio playing on: $audioLabel")
+      .setContentTitle(
+        if (shareOnly) "AShare • Share active ($transport)"
+        else "AShare • Connected ($transport)"
+      )
+      .setContentText(
+        if (shareOnly) "Clipboard sync & file sharing ready"
+        else "Audio: $audioLabel • Clipboard & Files ready"
+      )
       .setContentIntent(openIntent)
       .setOngoing(true)
       .setOnlyAlertOnce(true)
-      .addAction(Notification.Action.Builder(null, "Switch audio", toggleAudioIntent).build())
-      .addAction(Notification.Action.Builder(null, "Disconnect", disconnectIntent).build())
-      .build()
 
-    manager.notify(NOTIFICATION_ID, notification)
+    if (!shareOnly) {
+      builder.addAction(Notification.Action.Builder(null, "Switch audio", toggleAudioIntent).build())
+    }
+    builder.addAction(Notification.Action.Builder(null, "Send clip", sendClipIntent).build())
+    builder.addAction(Notification.Action.Builder(null, "Disconnect", disconnectIntent).build())
+
+    manager.notify(NOTIFICATION_ID, builder.build())
   }
 
   fun dismiss(context: Context) {

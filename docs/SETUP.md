@@ -74,7 +74,17 @@ AShare turns your Android phone into a low-latency **Second Screen** for Windows
 
 ---
 
-## 6. Building Release Artifacts from Source
+## 6. Using Clipboard Sync & Drag-and-Drop File Sharing
+
+1. Switch to **Share** on Windows (keeps single-screen mode without turning on a virtual monitor), or use **Second Screen** directly (Share stays active automatically).
+2. Connect via **Connect USB (Share)** or scan the Wi-Fi QR code in **AShare** on your phone.
+3. **Clipboard sync:** With **Automatically sync copied text** enabled, `Ctrl+C` on Windows updates your phone clipboard right away; tap **Send clipboard** on Android (or the notification's **Send clip** action) or open AShare to sync your phone clipboard back to Windows.
+4. **Laptop -> Phone files:** Drag files or photos onto AShare's **DropZone** (or click **Browse files…**) to save into `Pictures/AShare`, `Movies/AShare`, or `Downloads/AShare` on your phone. In **Mirror + Control** (`Control Phone`), dropping files onto the mirror window pushes them to `/sdcard/Download/`.
+5. **Phone -> Laptop files:** Inside Gallery or File Manager on your phone, tap **Share -> AShare** (or use **Send files** inside AShare). Received files save into `%USERPROFILE%\Downloads\AShare\` and appear as draggable cards inside AShare you can drag directly onto Explorer, Desktop, or browsers.
+
+---
+
+## 7. Building Release Artifacts from Source
 
 ### Windows Installer & Portable Package
 From the repository root (PowerShell):

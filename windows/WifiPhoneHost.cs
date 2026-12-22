@@ -29,6 +29,7 @@ internal sealed class WifiPhoneHost
 
     private readonly SemaphoreSlim stateLock = new(1, 1);
     private readonly SemaphoreSlim writeLock = new(1, 1);
+    private readonly ShareTransferCoordinator shareCoordinator = new();
 
     private TcpListener? listener;
     private UdpClient? discoveryClient;
@@ -44,9 +45,14 @@ internal sealed class WifiPhoneHost
     public event Action? ClientConnected;
     public event Action<string>? StatusChanged;
     public event Action<byte>? AudioRouteChanged;
+    public event Action<string>? ClipboardTextReceived;
+    public event Action<ShareTransferProgress>? FileTransferProgress;
+    public event Action<ReceivedShareItem>? FileReceived;
+    public event Action<string>? ShareError;
 
     public bool IsHosting => listener is not null;
     public bool IsConnected => activeStream is not null;
+    public bool IsShareOnly { get; set; }
 
     public async Task<WifiPairingInfo> StartHostingAsync()
     {
@@ -184,6 +190,52 @@ internal sealed class WifiPhoneHost
         try
         {
             await StopStreamerCoreAsync();
+        }
+        finally
+        {
+            stateLock.Release();
+        }
+    }
+
+    public Task SendSessionModeAsync(byte sessionMode, CancellationToken cancellationToken = default)
+    {
+        IsShareOnly = sessionMode == ShareProtocol.SessionModeShareOnly;
+        return SendFrameAsync(ShareProtocol.FrameTypeSessionMode, [sessionMode], cancellationToken);
+    }
+
+    public Task SendClipboardTextAsync(string text, CancellationToken cancellationToken = default)
+    {
+        var bytes = Encoding.UTF8.GetBytes(text);
+        if (bytes.Length > ShareProtocol.MaxClipboardUtf8Bytes)
+        {
+            throw new InvalidOperationException("Clipboard text exceeds the 1 MB limit.");
+        }
+
+        return SendFrameAsync(ShareProtocol.FrameTypeClipboardText, bytes, cancellationToken);
+    }
+
+    public Task SendFilesAsync(
+        IReadOnlyList<string> filePaths,
+        CancellationToken cancellationToken = default)
+    {
+        if (activeStream is null)
+        {
+            throw new InvalidOperationException("Connect your phone before sending files.");
+        }
+
+        return shareCoordinator.SendFilesAsync(
+            filePaths,
+            SendFrameAsync,
+            progress => FileTransferProgress?.Invoke(progress),
+            cancellationToken);
+    }
+
+    public async Task DisconnectClientAsync()
+    {
+        await stateLock.WaitAsync();
+        try
+        {
+            await DisconnectClientCoreAsync();
         }
         finally
         {
@@ -329,6 +381,16 @@ internal sealed class WifiPhoneHost
                     }
                     AudioRouteChanged?.Invoke(mode);
                 }
+                else if (ShareProtocol.IsShareFrame(frameType))
+                {
+                    shareCoordinator.EnqueueIncomingFrame(
+                        frameType,
+                        payload,
+                        text => ClipboardTextReceived?.Invoke(text),
+                        progress => FileTransferProgress?.Invoke(progress),
+                        item => FileReceived?.Invoke(item),
+                        err => ShareError?.Invoke(err));
+                }
                 else if (frameType == UsbPhoneConnection.FrameTypeDisconnect)
                 {
                     reason = "Phone disconnected.";
@@ -465,6 +527,8 @@ internal sealed class WifiPhoneHost
 
     private async Task DisconnectClientCoreAsync()
     {
+        IsShareOnly = false;
+        shareCoordinator.AbortAllIncoming();
         await StopStreamerCoreAsync();
         activeStream?.Dispose();
         activeStream = null;

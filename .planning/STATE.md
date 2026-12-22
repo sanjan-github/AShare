@@ -1,5 +1,5 @@
 # State
 
-- **Current Phase:** 9 (Music Share) — Built & verified compile/package; awaiting on-device check
-- **Last Completed:** Phase 7 & Phase 08.1 (UI polish, packaging, Control Phone Alt + Seamless modes, virtual display cleanup fix)
-- **Next:** Verify Phase 9 Music Share on phone, then plan Phase 10 (Clipboard Sync & Drag-and-Drop File Sharing)
+- **Current Phase:** 10 (Clipboard Sync & Drag-and-Drop File Sharing) — Built, verified, packaged, and APK installed on connected USB phone (`RZCW82182GR`)
+- **Last Completed:** Phase 10 (Clipboard Sync & Drag-and-Drop File Sharing)
+- **Next:** Owner end-to-end check on phone & laptop (Clipboard Sync, Share-only single-screen USB/Wi-Fi, Drag-and-Drop, Gallery Share -> AShare)

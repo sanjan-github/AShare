@@ -1,4 +1,6 @@
+using System.Collections.ObjectModel;
 using System.ComponentModel;
+using System.Diagnostics;
 using System.IO;
 using System.Net.Http;
 using System.Net.Sockets;
@@ -7,6 +9,7 @@ using System.Security.Principal;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
 using Microsoft.Win32;
@@ -18,6 +21,8 @@ public partial class MainWindow : Window
     private const string ModeSecondScreen = "second_screen";
     private const string ModeControlPhone = "control_phone";
     private const string ModeMusicShare = "music_share";
+    private const string ModeShare = "share";
+    private const string ClipboardInternalDropFormat = "AShare.InternalFileDrop";
     private const string ThemeSystem = "system";
     private const string ThemeLight = "light";
     private const string ThemeDark = "dark";
@@ -40,6 +45,7 @@ public partial class MainWindow : Window
         public string ControlPhoneSpeed { get; set; } = "0.5";
         public string MusicAudioMode { get; set; } = "laptop";
         public bool MusicCaptureMediaKeys { get; set; } = true;
+        public bool ClipboardAutoSync { get; set; } = true;
     }
 
     private sealed record ThemePalette(
@@ -116,9 +122,15 @@ public partial class MainWindow : Window
     private readonly SeamlessPhoneControlBridge seamlessBridge = new();
     private readonly MusicShareController musicController = new();
     private readonly SemaphoreSlim displaySwitchLock = new(1, 1);
+    private readonly ClipboardSyncGuard clipboardGuard = new();
+    private readonly ObservableCollection<ReceivedShareItem> receivedShareFiles = [];
     private IReadOnlyList<AdbDevice> knownControlDevices = Array.Empty<AdbDevice>();
+    private CancellationTokenSource? shareTransferCts;
+    private Point? receivedFileDragStart;
+    private string lastSyncedClipPreview = string.Empty;
     private HwndSource? windowHwndSource;
     private bool mediaHotkeysRegistered;
+    private bool clipboardListenerRegistered;
     private AppSettings settings = new();
     private string currentMode = ModeSecondScreen;
     private bool isApplyingSettingsUi;
@@ -129,6 +141,7 @@ public partial class MainWindow : Window
     {
         settings = LoadSettings();
         InitializeComponent();
+        ShareReceivedItemsControl.ItemsSource = receivedShareFiles;
         ApplyUiFromSettings();
 
         Loaded += MainWindow_Loaded;
@@ -137,10 +150,14 @@ public partial class MainWindow : Window
         phoneConnection.StatusChanged += status => Dispatcher.BeginInvoke(async () =>
         {
             PhoneStatus.Text = status;
+            ShareConnectionStatus.Text = status;
             MainStatus.Text = "Ready — scan the QR code or connect a USB cable.";
             ConnectPhoneButton.IsEnabled = true;
             DisconnectPhoneButton.IsEnabled = false;
-            if (!phoneConnection.IsConnected && !wifiHost.IsConnected)
+            ShareConnectUsbButton.IsEnabled = true;
+            ShareDisconnectButton.IsEnabled = wifiHost.IsConnected;
+            if (!phoneConnection.IsConnected && !wifiHost.IsConnected &&
+                VirtualDisplayLocator.HasActiveVirtualMonitor())
             {
                 await TurnVirtualScreenOffSafelyAsync();
             }
@@ -151,11 +168,29 @@ public partial class MainWindow : Window
         {
             try
             {
-                await TryStartWifiStreamingIfDisplayActiveAsync();
+                var shareOnly = currentMode == ModeShare;
+                await wifiHost.SendSessionModeAsync(shareOnly
+                    ? ShareProtocol.SessionModeShareOnly
+                    : ShareProtocol.SessionModeSecondScreen);
+
+                ShareDisconnectButton.IsEnabled = true;
+                if (shareOnly)
+                {
+                    WifiStatus.Text = "Phone connected over Wi-Fi (Share mode — single screen kept).";
+                    ShareConnectionStatus.Text = "Connected over Wi-Fi. Clipboard sync and file sharing are ready.";
+                    MainStatus.Text = "Share active over Wi-Fi — drag & drop files or copy text anytime.";
+                    await PushInitialClipboardIfEnabledAsync();
+                }
+                else
+                {
+                    ShareConnectionStatus.Text = "Connected over Wi-Fi (Second Screen + Share ready).";
+                    await TryStartWifiStreamingIfDisplayActiveAsync();
+                }
             }
             catch (Exception exception)
             {
-                WifiStatus.Text = $"Could not start Wi-Fi streaming: {exception.Message}";
+                WifiStatus.Text = $"Could not start Wi-Fi session: {exception.Message}";
+                ShareConnectionStatus.Text = WifiStatus.Text;
             }
             finally
             {
@@ -169,14 +204,26 @@ public partial class MainWindow : Window
             if (status.Contains("disconnected", StringComparison.OrdinalIgnoreCase) ||
                 status.Contains("stopped", StringComparison.OrdinalIgnoreCase))
             {
+                ShareConnectionStatus.Text = status;
+                ShareDisconnectButton.IsEnabled = phoneConnection.IsConnected;
                 MainStatus.Text = "Ready — scan the QR code or connect a USB cable.";
-                if (!phoneConnection.IsConnected && !wifiHost.IsConnected)
+                if (!phoneConnection.IsConnected && !wifiHost.IsConnected &&
+                    VirtualDisplayLocator.HasActiveVirtualMonitor())
                 {
                     await TurnVirtualScreenOffSafelyAsync();
                 }
             }
             UpdateSessionBar();
         });
+
+        phoneConnection.ClipboardTextReceived += HandleRemoteClipboardReceived;
+        wifiHost.ClipboardTextReceived += HandleRemoteClipboardReceived;
+        phoneConnection.FileTransferProgress += HandleShareProgress;
+        wifiHost.FileTransferProgress += HandleShareProgress;
+        phoneConnection.FileReceived += HandleShareFileReceived;
+        wifiHost.FileReceived += HandleShareFileReceived;
+        phoneConnection.ShareError += HandleShareError;
+        wifiHost.ShareError += HandleShareError;
 
         phoneConnection.AudioRouteChanged += mode => Dispatcher.BeginInvoke(() =>
         {
@@ -215,6 +262,7 @@ public partial class MainWindow : Window
         {
             windowHwndSource = HwndSource.FromHwnd(hwnd);
             windowHwndSource?.AddHook(WindowHotKeyHook);
+            clipboardListenerRegistered = AddClipboardFormatListener(hwnd);
         }
     }
 
@@ -300,6 +348,7 @@ public partial class MainWindow : Window
                 MusicAudioLaptopRadio.IsChecked = true;
             }
             MusicCaptureKeysCheckBox.IsChecked = settings.MusicCaptureMediaKeys;
+            ClipboardAutoSyncCheckBox.IsChecked = settings.ClipboardAutoSync;
 
             var initialMode = settings.RememberLastMode
                 ? settings.DefaultMode
@@ -320,20 +369,24 @@ public partial class MainWindow : Window
         {
             ModeControlPhone => ModeControlPhone,
             ModeMusicShare => ModeMusicShare,
+            ModeShare => ModeShare,
             _ => ModeSecondScreen
         };
 
         var isScreen = currentMode == ModeSecondScreen;
         var isControl = currentMode == ModeControlPhone;
         var isMusic = currentMode == ModeMusicShare;
+        var isShare = currentMode == ModeShare;
 
         SecondScreenPanel.Visibility = isScreen ? Visibility.Visible : Visibility.Collapsed;
         ControlPhonePanel.Visibility = isControl ? Visibility.Visible : Visibility.Collapsed;
         MusicSharePanel.Visibility = isMusic ? Visibility.Visible : Visibility.Collapsed;
+        SharePanel.Visibility = isShare ? Visibility.Visible : Visibility.Collapsed;
 
         ModeSecondScreenButton.Style = (Style)FindResource(isScreen ? "PrimaryAccentButton" : "SecondarySurfaceButton");
         ModeControlPhoneButton.Style = (Style)FindResource(isControl ? "PrimaryAccentButton" : "SecondarySurfaceButton");
         ModeMusicShareButton.Style = (Style)FindResource(isMusic ? "PrimaryAccentButton" : "SecondarySurfaceButton");
+        ModeShareButton.Style = (Style)FindResource(isShare ? "PrimaryAccentButton" : "SecondarySurfaceButton");
 
         if (savePreference && settings.RememberLastMode && !isApplyingSettingsUi)
         {
@@ -348,10 +401,13 @@ public partial class MainWindow : Window
 
     private void UpdateSessionBar()
     {
-        var screenConnected = phoneConnection.IsConnected || wifiHost.IsConnected;
+        var linkConnected = phoneConnection.IsConnected || wifiHost.IsConnected;
+        var virtualScreenSession =
+            (phoneConnection.IsConnected && !phoneConnection.IsShareOnly) ||
+            (wifiHost.IsConnected && !wifiHost.IsShareOnly);
         var controlRunning = IsAnyPhoneControlRunning;
         var musicRunning = musicController.IsRunning;
-        if (!screenConnected && !controlRunning && !musicRunning)
+        if (!linkConnected && !controlRunning && !musicRunning)
         {
             SessionBar.Visibility = Visibility.Collapsed;
             return;
@@ -361,11 +417,11 @@ public partial class MainWindow : Window
         var parts = new List<string>();
         if (phoneConnection.IsConnected)
         {
-            parts.Add("USB Second Screen active");
+            parts.Add(phoneConnection.IsShareOnly ? "USB Share active" : "USB Second Screen active");
         }
         if (wifiHost.IsConnected)
         {
-            parts.Add("Wi-Fi Second Screen active");
+            parts.Add(wifiHost.IsShareOnly ? "Wi-Fi Share active" : "Wi-Fi Second Screen active");
         }
         if (controlRunning)
         {
@@ -381,13 +437,14 @@ public partial class MainWindow : Window
         {
             ModeSecondScreen => "Go to Control Phone",
             ModeControlPhone => "Go to Music Share",
+            ModeMusicShare => "Go to Share",
             _ => "Go to Second Screen"
         };
-        SessionSwitchAudioButton.Visibility = screenConnected ? Visibility.Visible : Visibility.Collapsed;
+        SessionSwitchAudioButton.Visibility = virtualScreenSession ? Visibility.Visible : Visibility.Collapsed;
         SessionSwitchAudioButton.Content = GetSelectedAudioMode() == 1
             ? "Audio: Laptop only"
             : "Audio: Phone + Laptop";
-        var activeCount = (screenConnected ? 1 : 0) + (controlRunning ? 1 : 0) + (musicRunning ? 1 : 0);
+        var activeCount = (linkConnected ? 1 : 0) + (controlRunning ? 1 : 0) + (musicRunning ? 1 : 0);
         SessionDisconnectButton.Content = activeCount > 1
             ? "Disconnect all"
             : controlRunning ? "Stop control" : musicRunning ? "Stop music" : "Disconnect";
@@ -519,6 +576,11 @@ public partial class MainWindow : Window
         SwitchMode(ModeMusicShare);
     }
 
+    private void ModeShareButton_Click(object sender, RoutedEventArgs e)
+    {
+        SwitchMode(ModeShare);
+    }
+
     private void ThemeCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (isApplyingSettingsUi || ThemeCombo.SelectedItem is not ComboBoxItem item || item.Tag is not string mode)
@@ -552,6 +614,7 @@ public partial class MainWindow : Window
         {
             ModeSecondScreen => ModeControlPhone,
             ModeControlPhone => ModeMusicShare,
+            ModeMusicShare => ModeShare,
             _ => ModeSecondScreen
         });
     }
@@ -570,23 +633,30 @@ public partial class MainWindow : Window
 
     private async void SessionDisconnectButton_Click(object sender, RoutedEventArgs e)
     {
-        var screenWasConnected = phoneConnection.IsConnected || wifiHost.IsConnected;
+        var needDisplayCleanup =
+            VirtualDisplayLocator.HasActiveVirtualMonitor() ||
+            (phoneConnection.IsConnected && !phoneConnection.IsShareOnly) ||
+            (wifiHost.IsConnected && !wifiHost.IsShareOnly);
         SessionDisconnectButton.IsEnabled = false;
         try
         {
+            shareTransferCts?.Cancel();
             if (phoneConnection.IsConnected)
             {
                 await phoneConnection.DisconnectAsync();
                 PhoneStatus.Text = "USB phone disconnected.";
                 ConnectPhoneButton.IsEnabled = true;
                 DisconnectPhoneButton.IsEnabled = false;
+                ShareConnectUsbButton.IsEnabled = true;
             }
             if (wifiHost.IsConnected)
             {
-                await wifiHost.StopStreamingAsync();
+                await wifiHost.DisconnectClientAsync();
                 WifiStatus.Text = "Wi-Fi session disconnected. Scan the QR code or enter the pairing code.";
             }
-            if (screenWasConnected)
+            ShareDisconnectButton.IsEnabled = false;
+            ShareConnectionStatus.Text = "Disconnected. Connect over USB or scan the Wi-Fi QR code anytime.";
+            if (needDisplayCleanup)
             {
                 await TurnVirtualScreenOffSafelyAsync();
             }
@@ -706,15 +776,20 @@ public partial class MainWindow : Window
         try
         {
             var info = await wifiHost.StartHostingAsync();
-            WifiQrImage.Source = QrCodeGenerator.Render(info.QrPayload);
+            var qrBitmap = QrCodeGenerator.Render(info.QrPayload);
+            WifiQrImage.Source = qrBitmap;
+            ShareWifiQrImage.Source = qrBitmap;
             WifiCodeText.Text = info.PairingCode;
+            ShareWifiCodeText.Text = info.PairingCode;
             WifiNetworkText.Text = $"On same Wi-Fi or hotspot • IPs: {string.Join(", ", info.CandidateIps)}";
             WifiPairingPanel.Visibility = Visibility.Visible;
+            ShareWifiPairingPanel.Visibility = Visibility.Visible;
             WifiStatus.Text = "Scan the QR code in AShare on your phone, or enter the 6-digit code.";
         }
         catch (Exception exception) when (exception is IOException or SocketException)
         {
             WifiPairingPanel.Visibility = Visibility.Collapsed;
+            ShareWifiPairingPanel.Visibility = Visibility.Collapsed;
             WifiStatus.Text = exception.Message;
         }
     }
@@ -726,26 +801,62 @@ public partial class MainWindow : Window
 
     private async void ConnectPhoneButton_Click(object sender, RoutedEventArgs e)
     {
+        await ConnectUsbSessionAsync(shareOnly: false);
+    }
+
+    private async void ShareConnectUsbButton_Click(object sender, RoutedEventArgs e)
+    {
+        await ConnectUsbSessionAsync(shareOnly: true);
+    }
+
+    private async Task ConnectUsbSessionAsync(bool shareOnly)
+    {
         ConnectPhoneButton.IsEnabled = false;
+        ShareConnectUsbButton.IsEnabled = false;
         var connected = false;
         try
         {
-            await phoneConnection.ConnectAsync(status => PhoneStatus.Text = status);
+            await phoneConnection.ConnectAsync(status =>
+            {
+                PhoneStatus.Text = status;
+                ShareConnectionStatus.Text = status;
+            });
             connected = true;
             DisconnectPhoneButton.IsEnabled = true;
-            await TryStartUsbStreamingIfDisplayActiveAsync();
+            ShareDisconnectButton.IsEnabled = true;
+
+            await phoneConnection.SendSessionModeAsync(shareOnly
+                ? ShareProtocol.SessionModeShareOnly
+                : ShareProtocol.SessionModeSecondScreen);
+
+            if (shareOnly)
+            {
+                PhoneStatus.Text = "USB phone connected in Share mode (single screen kept).";
+                ShareConnectionStatus.Text = "Connected over USB. Clipboard sync and file sharing are ready.";
+                MainStatus.Text = "Share active over USB — drag & drop files or copy text anytime.";
+                await PushInitialClipboardIfEnabledAsync();
+            }
+            else
+            {
+                ShareConnectionStatus.Text = "Connected over USB (Second Screen + Share ready).";
+                await TryStartUsbStreamingIfDisplayActiveAsync();
+            }
         }
         catch (Exception exception) when (exception is IOException or InvalidOperationException or TimeoutException or
                                              OperationCanceledException or SocketException or Win32Exception)
         {
-            PhoneStatus.Text = exception is SocketException
+            var msg = exception is SocketException
                 ? "Could not reach AShare on the phone. Open AShare on your phone and keep it on screen."
                 : exception.Message;
+            PhoneStatus.Text = msg;
+            ShareConnectionStatus.Text = msg;
             DisconnectPhoneButton.IsEnabled = false;
+            ShareDisconnectButton.IsEnabled = wifiHost.IsConnected;
         }
         finally
         {
             ConnectPhoneButton.IsEnabled = !connected;
+            ShareConnectUsbButton.IsEnabled = !connected;
             UpdateSessionBar();
         }
     }
@@ -753,14 +864,53 @@ public partial class MainWindow : Window
     private async void DisconnectPhoneButton_Click(object sender, RoutedEventArgs e)
     {
         DisconnectPhoneButton.IsEnabled = false;
+        ShareDisconnectButton.IsEnabled = false;
+        shareTransferCts?.Cancel();
+        var needDisplayCleanup = !phoneConnection.IsShareOnly || VirtualDisplayLocator.HasActiveVirtualMonitor();
         await phoneConnection.DisconnectAsync();
-        if (!wifiHost.IsConnected)
+        if (!wifiHost.IsConnected && needDisplayCleanup)
         {
             await TurnVirtualScreenOffSafelyAsync();
         }
         PhoneStatus.Text = "USB phone disconnected.";
+        ShareConnectionStatus.Text = wifiHost.IsConnected
+            ? "Connected over Wi-Fi. Clipboard sync and file sharing are ready."
+            : "Disconnected. Connect over USB or scan the Wi-Fi QR code anytime.";
         MainStatus.Text = "Ready — scan the QR code or connect a USB cable.";
         ConnectPhoneButton.IsEnabled = true;
+        ShareConnectUsbButton.IsEnabled = true;
+        ShareDisconnectButton.IsEnabled = wifiHost.IsConnected;
+        UpdateSessionBar();
+    }
+
+    private async void ShareDisconnectButton_Click(object sender, RoutedEventArgs e)
+    {
+        ShareDisconnectButton.IsEnabled = false;
+        shareTransferCts?.Cancel();
+        var needDisplayCleanup =
+            VirtualDisplayLocator.HasActiveVirtualMonitor() ||
+            (phoneConnection.IsConnected && !phoneConnection.IsShareOnly) ||
+            (wifiHost.IsConnected && !wifiHost.IsShareOnly);
+
+        if (phoneConnection.IsConnected)
+        {
+            await phoneConnection.DisconnectAsync();
+            PhoneStatus.Text = "USB phone disconnected.";
+            ConnectPhoneButton.IsEnabled = true;
+            DisconnectPhoneButton.IsEnabled = false;
+            ShareConnectUsbButton.IsEnabled = true;
+        }
+        if (wifiHost.IsConnected)
+        {
+            await wifiHost.DisconnectClientAsync();
+            WifiStatus.Text = "Wi-Fi session disconnected. Scan the QR code or enter the pairing code.";
+        }
+        if (needDisplayCleanup)
+        {
+            await TurnVirtualScreenOffSafelyAsync();
+        }
+        ShareConnectionStatus.Text = "Disconnected. Connect over USB or scan the Wi-Fi QR code anytime.";
+        MainStatus.Text = "Ready — scan the QR code or connect a USB cable.";
         UpdateSessionBar();
     }
 
@@ -1196,6 +1346,14 @@ public partial class MainWindow : Window
     private IntPtr WindowHotKeyHook(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
         const int WmHotKey = 0x0312;
+        const int WmClipboardUpdate = 0x031D;
+
+        if (msg == WmClipboardUpdate)
+        {
+            _ = HandleWindowsClipboardUpdatedAsync();
+            return IntPtr.Zero;
+        }
+
         if (msg == WmHotKey && musicController.IsRunning)
         {
             var id = wParam.ToInt32();
@@ -1223,6 +1381,435 @@ public partial class MainWindow : Window
 
     [DllImport("user32.dll")]
     private static extern bool UnregisterHotKey(IntPtr hWnd, int id);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool AddClipboardFormatListener(IntPtr hwnd);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool RemoveClipboardFormatListener(IntPtr hwnd);
+
+    private void UnregisterClipboardListener()
+    {
+        if (!clipboardListenerRegistered)
+        {
+            return;
+        }
+
+        var hwnd = new WindowInteropHelper(this).Handle;
+        if (hwnd != IntPtr.Zero)
+        {
+            _ = RemoveClipboardFormatListener(hwnd);
+        }
+        clipboardListenerRegistered = false;
+    }
+
+    private async Task PushInitialClipboardIfEnabledAsync()
+    {
+        if (ClipboardAutoSyncCheckBox?.IsChecked != true)
+        {
+            return;
+        }
+
+        var text = await TryGetClipboardTextWithRetryAsync();
+        if (!string.IsNullOrEmpty(text) && !clipboardGuard.ShouldSuppressLocalChange(text))
+        {
+            await SendClipboardTextToActiveSessionAsync(text, showErrors: false);
+        }
+    }
+
+    private async Task HandleWindowsClipboardUpdatedAsync()
+    {
+        if (ClipboardAutoSyncCheckBox?.IsChecked != true ||
+            (!phoneConnection.IsConnected && !wifiHost.IsConnected))
+        {
+            return;
+        }
+
+        var text = await TryGetClipboardTextWithRetryAsync();
+        if (string.IsNullOrEmpty(text) || clipboardGuard.ShouldSuppressLocalChange(text))
+        {
+            return;
+        }
+
+        await SendClipboardTextToActiveSessionAsync(text, showErrors: false);
+    }
+
+    private async Task SendClipboardTextToActiveSessionAsync(string text, bool showErrors)
+    {
+        if (!phoneConnection.IsConnected && !wifiHost.IsConnected)
+        {
+            if (showErrors)
+            {
+                ShareConnectionStatus.Text = "Connect your phone first to sync clipboard text.";
+            }
+            return;
+        }
+
+        try
+        {
+            if (phoneConnection.IsConnected)
+            {
+                await phoneConnection.SendClipboardTextAsync(text);
+            }
+            else if (wifiHost.IsConnected)
+            {
+                await wifiHost.SendClipboardTextAsync(text);
+            }
+
+            UpdateClipboardPreview(text, "Sent to phone");
+        }
+        catch (Exception exception) when (exception is IOException or InvalidOperationException or SocketException)
+        {
+            if (showErrors)
+            {
+                ShareConnectionStatus.Text = exception.Message;
+            }
+        }
+    }
+
+    private void HandleRemoteClipboardReceived(string text)
+    {
+        _ = Dispatcher.BeginInvoke(async () =>
+        {
+            if (ClipboardAutoSyncCheckBox?.IsChecked == true)
+            {
+                clipboardGuard.RecordRemoteApplied(text);
+                await TrySetClipboardTextWithRetryAsync(text);
+            }
+            UpdateClipboardPreview(text, "Received from phone");
+        });
+    }
+
+    private void UpdateClipboardPreview(string text, string sourceLabel)
+    {
+        lastSyncedClipPreview = text;
+        CopyLastClipButton.IsEnabled = !string.IsNullOrEmpty(text);
+        var singleLine = text.Replace('\r', ' ').Replace('\n', ' ').Trim();
+        if (singleLine.Length > 180)
+        {
+            singleLine = singleLine[..180] + "…";
+        }
+        ClipboardPreviewText.Text = string.IsNullOrEmpty(singleLine)
+            ? $"({sourceLabel}: empty)"
+            : $"{sourceLabel}: {singleLine}";
+    }
+
+    private static async Task<string?> TryGetClipboardTextWithRetryAsync()
+    {
+        for (var attempt = 0; attempt < 3; attempt++)
+        {
+            try
+            {
+                return Clipboard.ContainsText() ? Clipboard.GetText() : null;
+            }
+            catch (COMException)
+            {
+                await Task.Delay(25);
+            }
+        }
+        return null;
+    }
+
+    private static async Task TrySetClipboardTextWithRetryAsync(string text)
+    {
+        for (var attempt = 0; attempt < 3; attempt++)
+        {
+            try
+            {
+                Clipboard.SetText(text);
+                return;
+            }
+            catch (COMException)
+            {
+                await Task.Delay(25);
+            }
+        }
+    }
+
+    private void ClipboardAutoSyncCheckBox_Changed(object sender, RoutedEventArgs e)
+    {
+        if (!IsLoaded || isApplyingSettingsUi)
+        {
+            return;
+        }
+
+        settings.ClipboardAutoSync = ClipboardAutoSyncCheckBox.IsChecked == true;
+        SaveSettings();
+    }
+
+    private async void SendClipboardButton_Click(object sender, RoutedEventArgs e)
+    {
+        var text = await TryGetClipboardTextWithRetryAsync();
+        if (string.IsNullOrEmpty(text))
+        {
+            ShareConnectionStatus.Text = "Your Windows clipboard does not contain text right now.";
+            return;
+        }
+
+        await SendClipboardTextToActiveSessionAsync(text, showErrors: true);
+    }
+
+    private async void CopyLastClipButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (string.IsNullOrEmpty(lastSyncedClipPreview))
+        {
+            return;
+        }
+
+        clipboardGuard.RecordRemoteApplied(lastSyncedClipPreview);
+        await TrySetClipboardTextWithRetryAsync(lastSyncedClipPreview);
+    }
+
+    private void HandleShareProgress(ShareTransferProgress progress)
+    {
+        _ = Dispatcher.BeginInvoke(() =>
+        {
+            ShareTransferStatus.Visibility = Visibility.Visible;
+            if (progress.IsComplete)
+            {
+                ShareTransferProgress.Visibility = Visibility.Collapsed;
+                ShareTransferStatus.Text =
+                    $"{progress.Direction} {progress.FileName} ({ShareProtocol.FormatBytes(progress.TotalBytes)}).";
+                return;
+            }
+
+            ShareTransferProgress.Visibility = Visibility.Visible;
+            if (progress.TotalBytes > 0)
+            {
+                ShareTransferProgress.IsIndeterminate = false;
+                ShareTransferProgress.Value = Math.Clamp(progress.BytesTransferred * 100.0 / progress.TotalBytes, 0, 100);
+            }
+            else
+            {
+                ShareTransferProgress.IsIndeterminate = true;
+            }
+
+            ShareTransferStatus.Text =
+                $"{progress.Direction} {progress.FileName} ({ShareProtocol.FormatBytes(progress.BytesTransferred)} / {ShareProtocol.FormatBytes(progress.TotalBytes)})…";
+        });
+    }
+
+    private void HandleShareFileReceived(ReceivedShareItem item)
+    {
+        _ = Dispatcher.BeginInvoke(() =>
+        {
+            receivedShareFiles.Insert(0, item);
+            while (receivedShareFiles.Count > 25)
+            {
+                receivedShareFiles.RemoveAt(receivedShareFiles.Count - 1);
+            }
+            ShareReceivedEmptyText.Visibility = Visibility.Collapsed;
+            ShareConnectionStatus.Text = $"Received {item.FileName} into Downloads\\AShare.";
+        });
+    }
+
+    private void HandleShareError(string message)
+    {
+        _ = Dispatcher.BeginInvoke(() =>
+        {
+            ShareTransferProgress.Visibility = Visibility.Collapsed;
+            ShareTransferStatus.Visibility = Visibility.Visible;
+            ShareTransferStatus.Text = message;
+        });
+    }
+
+    private static bool CanAcceptFileDrop(DragEventArgs e)
+    {
+        if (e.Data.GetDataPresent(ClipboardInternalDropFormat) || !e.Data.GetDataPresent(DataFormats.FileDrop))
+        {
+            return false;
+        }
+
+        return e.Data.GetData(DataFormats.FileDrop) is string[] files && files.Any(File.Exists);
+    }
+
+    private void MainWindow_DragEnter(object sender, DragEventArgs e)
+    {
+        e.Effects = CanAcceptFileDrop(e) ? DragDropEffects.Copy : DragDropEffects.None;
+        e.Handled = true;
+    }
+
+    private async void MainWindow_Drop(object sender, DragEventArgs e)
+    {
+        await HandleDroppedDataAsync(e);
+    }
+
+    private void ShareDropZone_DragEnter(object sender, DragEventArgs e)
+    {
+        if (CanAcceptFileDrop(e))
+        {
+            e.Effects = DragDropEffects.Copy;
+            ShareDropZone.BorderBrush = (Brush)FindResource("AccentBrush");
+        }
+        else
+        {
+            e.Effects = DragDropEffects.None;
+        }
+        e.Handled = true;
+    }
+
+    private void ShareDropZone_DragLeave(object sender, DragEventArgs e)
+    {
+        ShareDropZone.BorderBrush = (Brush)FindResource("BorderBrush");
+    }
+
+    private async void ShareDropZone_Drop(object sender, DragEventArgs e)
+    {
+        ShareDropZone.BorderBrush = (Brush)FindResource("BorderBrush");
+        await HandleDroppedDataAsync(e);
+    }
+
+    private async Task HandleDroppedDataAsync(DragEventArgs e)
+    {
+        if (e.Data.GetDataPresent(ClipboardInternalDropFormat))
+        {
+            return;
+        }
+
+        e.Handled = true;
+        if (e.Data.GetData(DataFormats.FileDrop) is not string[] droppedPaths)
+        {
+            return;
+        }
+
+        var files = droppedPaths.Where(File.Exists).ToList();
+        if (files.Count == 0)
+        {
+            ShareConnectionStatus.Text = "Drop files or photos (folders cannot be dropped directly).";
+            return;
+        }
+
+        await SendFilesToActiveSessionAsync(files);
+    }
+
+    private async void BrowseShareFilesButton_Click(object sender, RoutedEventArgs e)
+    {
+        var dialog = new OpenFileDialog
+        {
+            Title = "Choose files or photos to send to your phone",
+            Multiselect = true
+        };
+        if (dialog.ShowDialog(this) == true && dialog.FileNames.Length > 0)
+        {
+            await SendFilesToActiveSessionAsync(dialog.FileNames);
+        }
+    }
+
+    private async Task SendFilesToActiveSessionAsync(IReadOnlyList<string> files)
+    {
+        if (!phoneConnection.IsConnected && !wifiHost.IsConnected)
+        {
+            SwitchMode(ModeShare);
+            ShareConnectionStatus.Text = "Connect your phone over USB or Wi-Fi QR first, then drop files again.";
+            return;
+        }
+
+        if (shareTransferCts is not null)
+        {
+            ShareConnectionStatus.Text = "Wait for the current transfer to finish or click Cancel send.";
+            return;
+        }
+
+        var cts = new CancellationTokenSource();
+        shareTransferCts = cts;
+        CancelShareTransferButton.Visibility = Visibility.Visible;
+        BrowseShareFilesButton.IsEnabled = false;
+        try
+        {
+            if (phoneConnection.IsConnected)
+            {
+                await phoneConnection.SendFilesAsync(files, cts.Token);
+            }
+            else if (wifiHost.IsConnected)
+            {
+                await wifiHost.SendFilesAsync(files, cts.Token);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            ShareTransferStatus.Visibility = Visibility.Visible;
+            ShareTransferStatus.Text = "File send cancelled.";
+            ShareTransferProgress.Visibility = Visibility.Collapsed;
+        }
+        catch (Exception exception) when (exception is IOException or InvalidOperationException or SocketException)
+        {
+            ShareTransferStatus.Visibility = Visibility.Visible;
+            ShareTransferStatus.Text = $"Could not send files: {exception.Message}";
+            ShareTransferProgress.Visibility = Visibility.Collapsed;
+        }
+        finally
+        {
+            if (ReferenceEquals(shareTransferCts, cts))
+            {
+                shareTransferCts = null;
+            }
+            cts.Dispose();
+            CancelShareTransferButton.Visibility = Visibility.Collapsed;
+            BrowseShareFilesButton.IsEnabled = true;
+        }
+    }
+
+    private void CancelShareTransferButton_Click(object sender, RoutedEventArgs e)
+    {
+        shareTransferCts?.Cancel();
+    }
+
+    private void ReceivedFileCard_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        receivedFileDragStart = e.GetPosition(this);
+    }
+
+    private void ReceivedFileCard_MouseMove(object sender, MouseEventArgs e)
+    {
+        if (e.LeftButton != MouseButtonState.Pressed || receivedFileDragStart is null)
+        {
+            return;
+        }
+
+        var current = e.GetPosition(this);
+        if (Math.Abs(current.X - receivedFileDragStart.Value.X) < SystemParameters.MinimumHorizontalDragDistance &&
+            Math.Abs(current.Y - receivedFileDragStart.Value.Y) < SystemParameters.MinimumVerticalDragDistance)
+        {
+            return;
+        }
+
+        if (sender is FrameworkElement { DataContext: ReceivedShareItem item } && File.Exists(item.FullPath))
+        {
+            receivedFileDragStart = null;
+            var data = new DataObject(DataFormats.FileDrop, new[] { item.FullPath });
+            data.SetData(ClipboardInternalDropFormat, true);
+            DragDrop.DoDragDrop((DependencyObject)sender, data, DragDropEffects.Copy);
+        }
+    }
+
+    private void OpenShareFolderButton_Click(object sender, RoutedEventArgs e)
+    {
+        var dir = ShareTransferCoordinator.GetDownloadsDirectory();
+        Directory.CreateDirectory(dir);
+        TryShellOpen(dir);
+    }
+
+    private void OpenReceivedFileButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: string path } && File.Exists(path))
+        {
+            TryShellOpen(path);
+        }
+    }
+
+    private void TryShellOpen(string path)
+    {
+        try
+        {
+            Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
+        }
+        catch (Exception exception) when (exception is Win32Exception or IOException)
+        {
+            ShareConnectionStatus.Text = $"Could not open file: {exception.Message}";
+        }
+    }
 
     private async void StartControlButton_Click(object sender, RoutedEventArgs e)
     {
@@ -1702,7 +2289,9 @@ public partial class MainWindow : Window
 
         e.Cancel = true;
         SystemEvents.UserPreferenceChanged -= SystemEvents_UserPreferenceChanged;
+        shareTransferCts?.Cancel();
         UnregisterMediaHotkeys();
+        UnregisterClipboardListener();
         windowHwndSource?.RemoveHook(WindowHotKeyHook);
         await scrcpyController.StopAsync();
         await seamlessBridge.StopAsync();

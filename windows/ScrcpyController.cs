@@ -72,6 +72,7 @@ internal sealed class ScrcpyController
                 // SDK mouse with ++++:bhsn lets the Windows cursor cross seamlessly in and out of the window with no Alt lock.
                 startInfo.ArgumentList.Add("--mouse=sdk");
                 startInfo.ArgumentList.Add("--mouse-bind=++++:bhsn");
+                startInfo.ArgumentList.Add("--push-target=/sdcard/Download/");
             }
             startInfo.ArgumentList.Add("--keyboard=uhid");
             startInfo.ArgumentList.Add("--window-title");

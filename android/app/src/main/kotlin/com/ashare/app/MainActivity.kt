@@ -2,6 +2,8 @@ package com.ashare.app
 
 import android.Manifest
 import android.content.BroadcastReceiver
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -42,6 +44,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -80,13 +83,18 @@ import java.nio.charset.StandardCharsets
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 class MainActivity : ComponentActivity() {
   private val usbExecutor = Executors.newSingleThreadExecutor()
   private val wifiExecutor = Executors.newSingleThreadExecutor()
   private val sendExecutor = Executors.newSingleThreadExecutor()
+  private val fileTransferExecutor = Executors.newSingleThreadExecutor()
+  private val fileIncomingExecutor = Executors.newSingleThreadExecutor()
   private val player = H264StreamPlayer()
   private val audioPlayer = AudioStreamPlayer()
+  private val shareStorage = ShareStorageHelper()
+  private val outgoingTransferIdCounter = AtomicInteger(1000)
 
   @Volatile private var serverSocket: ServerSocket? = null
   @Volatile private var sessionSocket: Socket? = null
@@ -95,6 +103,13 @@ class MainActivity : ComponentActivity() {
   @Volatile private var activeTransport = "USB"
   @Volatile private var stopping = false
   @Volatile private var wifiDisconnectRequested = false
+  @Volatile private var shareOnlySession = false
+  @Volatile private var pendingClipboardPushFromNotification = false
+  @Volatile private var lastClipboardTimestamp = -1L
+  @Volatile private var lastRemoteClipText = ""
+  @Volatile private var lastRemoteClipTimeMs = 0L
+  @Volatile private var lastSentClipText = ""
+  @Volatile private var lastSentClipTimeMs = 0L
   private var promptedWifiOnLaunch = false
 
   private var connectionStatus by mutableStateOf("Waiting for USB connection")
@@ -115,6 +130,21 @@ class MainActivity : ComponentActivity() {
   private var wifiConnected by mutableStateOf(false)
   private var streamingWidth by mutableStateOf(0)
   private var streamingHeight by mutableStateOf(0)
+  private var sessionActiveUi by mutableStateOf(false)
+  private var shareStatus by mutableStateOf("Ready to sync copied text and share files once connected.")
+  private var clipboardPreview by mutableStateOf("")
+  private var shareTransferProgress by mutableStateOf<Float?>(null)
+  private var shareTransferLabel by mutableStateOf("")
+  private var pendingShareUrisState by mutableStateOf<List<Uri>>(emptyList())
+  private var pendingSharedText by mutableStateOf<String?>(null)
+  private var receivedPhoneFiles by mutableStateOf<List<ReceivedPhoneFile>>(emptyList())
+
+  private val filePickerLauncher =
+    registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+      if (uris.isNotEmpty()) {
+        enqueueOrSendUris(uris)
+      }
+    }
 
   private val notificationPermissionLauncher =
     registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -604,6 +634,169 @@ class MainActivity : ComponentActivity() {
                   }
                 }
               }
+
+              if (sessionActiveUi) {
+                Surface(
+                  modifier = Modifier.fillMaxWidth(),
+                  shape = cardShape,
+                  color = MaterialTheme.colorScheme.primaryContainer,
+                  border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary)
+                ) {
+                  Row(
+                    modifier = Modifier.padding(13.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                  ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 13.dp)) {
+                      Text(
+                        if (shareOnlySession) "Share session active ($activeTransport)" else "Connected ($activeTransport)",
+                        style = MaterialTheme.typography.titleSmall
+                      )
+                      Text(
+                        if (shareOnlySession) "Clipboard sync & file drop ready (single laptop screen kept)."
+                        else "Clipboard sync & file sharing ready.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                      )
+                    }
+                    Button(onClick = ::disconnectActiveSession) {
+                      Text("Disconnect")
+                    }
+                  }
+                }
+              }
+
+              Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = cardShape,
+                colors = cardColors,
+                border = cardBorder
+              ) {
+                Column(modifier = Modifier.padding(21.dp)) {
+                  Text("Clipboard & files", style = MaterialTheme.typography.titleMedium)
+                  Spacer(Modifier.height(5.dp))
+                  Text(
+                    shareStatus,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                  )
+
+                  if (pendingShareUrisState.isNotEmpty() || pendingSharedText != null) {
+                    Spacer(Modifier.height(10.dp))
+                    Surface(
+                      modifier = Modifier.fillMaxWidth(),
+                      shape = RoundedCornerShape(8.dp),
+                      color = MaterialTheme.colorScheme.surfaceVariant,
+                      border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                    ) {
+                      Row(
+                        modifier = Modifier.padding(10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                      ) {
+                        val queuedParts = buildList {
+                          if (pendingShareUrisState.isNotEmpty()) add("${pendingShareUrisState.size} file(s)")
+                          if (pendingSharedText != null) add("1 text item")
+                        }
+                        Text(
+                          "Queued to send on connect: ${queuedParts.joinToString(", ")}",
+                          style = MaterialTheme.typography.labelMedium,
+                          modifier = Modifier.weight(1f).padding(end = 8.dp)
+                        )
+                        OutlinedButton(
+                          onClick = {
+                            pendingShareUrisState = emptyList()
+                            pendingSharedText = null
+                            shareStatus = "Cleared pending share queue."
+                          },
+                          contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                        ) {
+                          Text("Clear")
+                        }
+                      }
+                    }
+                  }
+
+                  Spacer(Modifier.height(13.dp))
+                  Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                  ) {
+                    Button(
+                      onClick = { filePickerLauncher.launch(arrayOf("*/*")) },
+                      modifier = Modifier.weight(1f)
+                    ) {
+                      Text("Send files")
+                    }
+                    OutlinedButton(
+                      onClick = { tryPushLocalClipboard(force = true) },
+                      modifier = Modifier.weight(1f)
+                    ) {
+                      Text("Send clipboard")
+                    }
+                  }
+
+                  val progress = shareTransferProgress
+                  if (progress != null) {
+                    Spacer(Modifier.height(13.dp))
+                    Text(
+                      shareTransferLabel,
+                      style = MaterialTheme.typography.labelSmall,
+                      color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.height(5.dp))
+                    LinearProgressIndicator(
+                      progress = { progress.coerceIn(0f, 1f) },
+                      modifier = Modifier.fillMaxWidth()
+                    )
+                  }
+
+                  if (clipboardPreview.isNotBlank()) {
+                    Spacer(Modifier.height(13.dp))
+                    Surface(
+                      modifier = Modifier.fillMaxWidth(),
+                      shape = RoundedCornerShape(8.dp),
+                      color = MaterialTheme.colorScheme.surfaceVariant,
+                      border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                    ) {
+                      Text(
+                        clipboardPreview,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(10.dp)
+                      )
+                    }
+                  }
+
+                  if (receivedPhoneFiles.isNotEmpty()) {
+                    Spacer(Modifier.height(13.dp))
+                    Text("Received from laptop (tap to open)", style = MaterialTheme.typography.titleSmall)
+                    Spacer(Modifier.height(8.dp))
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                      receivedPhoneFiles.forEach { file ->
+                        Surface(
+                          shape = RoundedCornerShape(8.dp),
+                          color = MaterialTheme.colorScheme.surfaceVariant,
+                          border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                          modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { openReceivedPhoneFile(file) }
+                        ) {
+                          Column(modifier = Modifier.padding(12.dp)) {
+                            Text(file.fileName, style = MaterialTheme.typography.titleSmall)
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                              "${ShareStorageHelper.formatBytes(file.sizeBytes)} • ${file.folderLabel}",
+                              style = MaterialTheme.typography.labelSmall,
+                              color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
             }
           }
         }
@@ -611,21 +804,80 @@ class MainActivity : ComponentActivity() {
     }
 
     usbExecutor.execute(::serveUsbConnection)
-    handlePairingIntent(intent)
+    handleIncomingIntent(intent)
   }
 
   override fun onNewIntent(intent: Intent) {
     super.onNewIntent(intent)
     setIntent(intent)
-    handlePairingIntent(intent)
+    handleIncomingIntent(intent)
   }
 
-  private fun handlePairingIntent(incomingIntent: Intent?) {
-    val uri: Uri = incomingIntent?.data ?: return
-    if (!uri.scheme.equals("ashare", ignoreCase = true) || !uri.host.equals("pair", ignoreCase = true)) {
-      return
+  override fun onWindowFocusChanged(hasFocus: Boolean) {
+    super.onWindowFocusChanged(hasFocus)
+    if (hasFocus) {
+      val force = pendingClipboardPushFromNotification
+      pendingClipboardPushFromNotification = false
+      tryPushLocalClipboard(force = force)
     }
-    handlePairingUri(uri)
+  }
+
+  private fun handleIncomingIntent(incomingIntent: Intent?) {
+    if (incomingIntent == null) return
+
+    if (incomingIntent.getBooleanExtra(SessionNotification.EXTRA_SEND_CLIPBOARD, false)) {
+      incomingIntent.removeExtra(SessionNotification.EXTRA_SEND_CLIPBOARD)
+      pendingClipboardPushFromNotification = true
+      if (hasWindowFocus()) {
+        pendingClipboardPushFromNotification = false
+        tryPushLocalClipboard(force = true)
+      }
+    }
+
+    when (incomingIntent.action) {
+      Intent.ACTION_SEND -> {
+        val streamUri = readParcelableUriExtra(incomingIntent, Intent.EXTRA_STREAM)
+        if (streamUri != null) {
+          enqueueOrSendUris(listOf(streamUri))
+        } else {
+          val sharedText = incomingIntent.getStringExtra(Intent.EXTRA_TEXT)
+          if (!sharedText.isNullOrBlank()) {
+            enqueueOrSendSharedText(sharedText)
+          }
+        }
+      }
+      Intent.ACTION_SEND_MULTIPLE -> {
+        val streamUris = readParcelableUriListExtra(incomingIntent, Intent.EXTRA_STREAM)
+        if (streamUris.isNotEmpty()) {
+          enqueueOrSendUris(streamUris)
+        }
+      }
+      else -> {
+        val uri: Uri = incomingIntent.data ?: return
+        if (uri.scheme.equals("ashare", ignoreCase = true) && uri.host.equals("pair", ignoreCase = true)) {
+          handlePairingUri(uri)
+        }
+      }
+    }
+  }
+
+  private fun readParcelableUriExtra(intent: Intent, key: String): Uri? {
+    return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+      intent.getParcelableExtra(key, Uri::class.java)
+    } else {
+      @Suppress("DEPRECATION")
+      intent.getParcelableExtra(key)
+    }
+  }
+
+  private fun readParcelableUriListExtra(intent: Intent, key: String): List<Uri> {
+    val list = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+      intent.getParcelableArrayListExtra(key, Uri::class.java)
+    } else {
+      @Suppress("DEPRECATION")
+      intent.getParcelableArrayListExtra(key)
+    }
+    return list?.filterNotNull().orEmpty()
   }
 
   private fun handlePairingUri(uri: Uri) {
@@ -777,6 +1029,7 @@ class MainActivity : ComponentActivity() {
 
         try {
           val tlsSocket = connectedSocket ?: throw (lastError ?: IOException("Could not reach Windows."))
+          closeExistingSessionBeforeSwitch()
           sessionSocket = tlsSocket
           val input = tlsSocket.getInputStream()
           val output = DataOutputStream(tlsSocket.getOutputStream())
@@ -791,7 +1044,7 @@ class MainActivity : ComponentActivity() {
             selectedHostIp = connectedIp
             wifiConnecting = false
             wifiConnected = true
-            wifiStatus = "Connected to Windows ($connectedIp). Waiting for virtual screen…"
+            wifiStatus = "Connected to Windows ($connectedIp)."
           }
 
           runBinarySessionLoop(tlsSocket, input, output, "Wi-Fi")
@@ -876,6 +1129,7 @@ class MainActivity : ComponentActivity() {
   }
 
   private fun handleUsbConnection(socket: Socket) {
+    closeExistingSessionBeforeSwitch()
     sessionSocket = socket
     socket.tcpNoDelay = true
     try {
@@ -897,6 +1151,24 @@ class MainActivity : ComponentActivity() {
     }
   }
 
+  private fun closeExistingSessionBeforeSwitch() {
+    val previous = sessionSocket
+    if (previous != null) {
+      runCatching {
+        val output = sessionOutput
+        if (output != null) {
+          synchronized(sessionWriteLock) {
+            output.writeByte(FRAME_TYPE_DISCONNECT)
+            output.writeInt(0)
+            output.flush()
+          }
+        }
+      }
+      runCatching { previous.close() }
+      sessionSocket = null
+    }
+  }
+
   private fun toggleAudioRouteFromPhone() {
     setAudioRouteFromPhone(if (audioMode == 1) 0 else 1)
   }
@@ -907,13 +1179,23 @@ class MainActivity : ComponentActivity() {
       audioPlayer.reset()
     }
     if (sessionSocket != null) {
-      SessionNotification.show(this, activeTransport, mode)
+      SessionNotification.show(this, activeTransport, mode, shareOnlySession)
       sendBinaryFrame(FRAME_TYPE_AUDIO_ROUTE, byteArrayOf(mode.toByte()))
     }
   }
 
   private fun disconnectActiveSession() {
     wifiDisconnectRequested = true
+    runCatching {
+      val output = sessionOutput
+      if (output != null) {
+        synchronized(sessionWriteLock) {
+          output.writeByte(FRAME_TYPE_DISCONNECT)
+          output.writeInt(0)
+          output.flush()
+        }
+      }
+    }
     try {
       sessionSocket?.close()
     } catch (_: IOException) {
@@ -931,29 +1213,245 @@ class MainActivity : ComponentActivity() {
     sendBinaryFrame(FRAME_TYPE_TOUCH_EVENT, payload)
   }
 
+  private fun writeFrameBlocking(output: DataOutputStream, frameType: Int, payload: ByteArray, length: Int = payload.size) {
+    synchronized(sessionWriteLock) {
+      if (sessionOutput !== output) throw IOException("Session closed.")
+      output.writeByte(frameType)
+      output.writeInt(length)
+      if (length > 0) {
+        output.write(payload, 0, length)
+      }
+      output.flush()
+    }
+  }
+
   private fun sendBinaryFrame(frameType: Int, payload: ByteArray) {
     val output = sessionOutput ?: return
     sendExecutor.execute {
       try {
-        synchronized(sessionWriteLock) {
-          if (sessionOutput !== output) return@execute
-          output.writeByte(frameType)
-          output.writeInt(payload.size)
-          if (payload.isNotEmpty()) {
-            output.write(payload)
-          }
-          output.flush()
-        }
+        writeFrameBlocking(output, frameType, payload)
       } catch (_: IOException) {
         // Ignore send errors if session closed.
       }
     }
   }
 
+  private fun applyRemoteClipboardText(text: String) {
+    runOnUiThread {
+      lastRemoteClipText = text
+      lastRemoteClipTimeMs = System.currentTimeMillis()
+      clipboardPreview = if (text.isBlank()) "" else "From laptop: ${text.replace('\n', ' ').take(180)}"
+      val manager = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return@runOnUiThread
+      manager.setPrimaryClip(ClipData.newPlainText("AShare", text))
+      lastClipboardTimestamp = manager.primaryClipDescription?.timestamp ?: System.currentTimeMillis()
+      shareStatus = "Synced clipboard text from laptop."
+    }
+  }
+
+  private fun tryPushLocalClipboard(force: Boolean) {
+    val manager = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
+    val description = manager.primaryClipDescription ?: run {
+      if (force) shareStatus = "Phone clipboard is empty."
+      return
+    }
+    val clipTimestamp = description.timestamp
+    if (!force && clipTimestamp != 0L && clipTimestamp == lastClipboardTimestamp) {
+      return
+    }
+
+    val clip = manager.primaryClip ?: run {
+      if (force) shareStatus = "Phone clipboard is empty."
+      return
+    }
+    if (clip.itemCount == 0) return
+    val text = clip.getItemAt(0).coerceToText(this)?.toString().orEmpty()
+    if (clipTimestamp != 0L) {
+      lastClipboardTimestamp = clipTimestamp
+    }
+
+    if (text.isEmpty()) {
+      if (force) shareStatus = "Phone clipboard has no text to send."
+      return
+    }
+
+    val bytes = text.toByteArray(StandardCharsets.UTF_8)
+    if (bytes.size > MAX_CLIPBOARD_BYTES) {
+      if (force) shareStatus = "Clipboard text exceeds the 1 MB sync limit."
+      return
+    }
+
+    val now = System.currentTimeMillis()
+    if (!force) {
+      if (text == lastRemoteClipText && (now - lastRemoteClipTimeMs) < 3000L) return
+      if (text == lastSentClipText && (now - lastSentClipTimeMs) < 1000L) return
+    }
+
+    if (sessionOutput == null) {
+      if (force) {
+        pendingSharedText = text
+        clipboardPreview = "Queued: ${text.replace('\n', ' ').take(180)}"
+        shareStatus = "Queued clipboard text — connect USB or Wi-Fi on Windows to send."
+      }
+      return
+    }
+
+    lastSentClipText = text
+    lastSentClipTimeMs = now
+    clipboardPreview = "Sent to laptop: ${text.replace('\n', ' ').take(180)}"
+    shareStatus = "Sent phone clipboard to laptop."
+    sendBinaryFrame(FRAME_TYPE_CLIPBOARD_TEXT, bytes)
+  }
+
+  private fun enqueueOrSendSharedText(text: String) {
+    val bytes = text.toByteArray(StandardCharsets.UTF_8)
+    if (bytes.size > MAX_CLIPBOARD_BYTES) {
+      runOnUiThread { shareStatus = "Shared text exceeds the 1 MB sync limit." }
+      return
+    }
+
+    if (sessionOutput == null) {
+      runOnUiThread {
+        pendingSharedText = text
+        clipboardPreview = "Queued: ${text.replace('\n', ' ').take(180)}"
+        shareStatus = "Queued shared text — connect to your laptop to send."
+      }
+      return
+    }
+
+    lastSentClipText = text
+    lastSentClipTimeMs = System.currentTimeMillis()
+    runOnUiThread {
+      clipboardPreview = "Sent to laptop: ${text.replace('\n', ' ').take(180)}"
+      shareStatus = "Sent shared text to laptop clipboard."
+    }
+    sendBinaryFrame(FRAME_TYPE_CLIPBOARD_TEXT, bytes)
+  }
+
+  private fun enqueueOrSendUris(uris: List<Uri>) {
+    if (uris.isEmpty()) return
+    if (sessionOutput == null) {
+      runOnUiThread {
+        pendingShareUrisState = (pendingShareUrisState + uris).distinct()
+        shareStatus = "Queued ${pendingShareUrisState.size} file(s) — connect USB or scan Wi-Fi QR on Windows to send."
+      }
+      return
+    }
+    sendUrisOverActiveSession(uris)
+  }
+
+  private fun flushPendingSharesIfConnected() {
+    val textToSend = pendingSharedText
+    val urisToSend = pendingShareUrisState
+    if (textToSend != null && sessionOutput != null) {
+      pendingSharedText = null
+      enqueueOrSendSharedText(textToSend)
+    }
+    if (urisToSend.isNotEmpty() && sessionOutput != null) {
+      pendingShareUrisState = emptyList()
+      sendUrisOverActiveSession(urisToSend)
+    }
+  }
+
+  private fun sendUrisOverActiveSession(uris: List<Uri>) {
+    fileTransferExecutor.execute {
+      val output = sessionOutput
+      if (output == null) {
+        runOnUiThread {
+          pendingShareUrisState = (pendingShareUrisState + uris).distinct()
+          shareStatus = "Connect to Windows first to send ${pendingShareUrisState.size} file(s)."
+        }
+        return@execute
+      }
+
+      val buffer = ByteArray(FILE_CHUNK_SIZE)
+      for (uri in uris) {
+        val meta = shareStorage.inspectOutgoingUri(this, uri) ?: continue
+        val transferId = outgoingTransferIdCounter.incrementAndGet()
+        val nameBytes = meta.displayName.toByteArray(StandardCharsets.UTF_8)
+        val mimeBytes = meta.mimeType.toByteArray(StandardCharsets.UTF_8)
+        if (14 + nameBytes.size + 2 + mimeBytes.size > MAX_FILE_START_BYTES) {
+          runOnUiThread { shareStatus = "Filename too long: ${meta.displayName}" }
+          continue
+        }
+
+        val startPayload = ByteBuffer.allocate(14 + nameBytes.size + 2 + mimeBytes.size)
+          .order(ByteOrder.BIG_ENDIAN)
+          .putInt(transferId)
+          .putLong(meta.sizeBytes)
+          .putShort(nameBytes.size.toShort())
+          .put(nameBytes)
+          .putShort(mimeBytes.size.toShort())
+          .put(mimeBytes)
+          .array()
+
+        var sentBytes = 0L
+        var endStatus = 0
+        try {
+          writeFrameBlocking(output, FRAME_TYPE_FILE_START, startPayload)
+          runOnUiThread {
+            shareTransferProgress = 0f
+            shareTransferLabel = "Sending ${meta.displayName}…"
+          }
+
+          val stream = contentResolver.openInputStream(uri)
+            ?: throw IOException("Cannot open ${meta.displayName}")
+          stream.use { input ->
+            while (!stopping) {
+              val read = input.read(buffer)
+              if (read <= 0) break
+              val chunkPayload = ByteArray(4 + read)
+              ByteBuffer.wrap(chunkPayload, 0, 4).order(ByteOrder.BIG_ENDIAN).putInt(transferId)
+              System.arraycopy(buffer, 0, chunkPayload, 4, read)
+              writeFrameBlocking(output, FRAME_TYPE_FILE_CHUNK, chunkPayload)
+              sentBytes += read
+              val frac = if (meta.sizeBytes > 0) sentBytes.toFloat() / meta.sizeBytes.toFloat() else 0.5f
+              runOnUiThread {
+                shareTransferProgress = frac.coerceIn(0f, 1f)
+                shareTransferLabel = "Sending ${meta.displayName} (${ShareStorageHelper.formatBytes(sentBytes)})…"
+              }
+            }
+          }
+          runOnUiThread {
+            shareTransferProgress = null
+            shareTransferLabel = ""
+            shareStatus = "Sent ${meta.displayName} (${ShareStorageHelper.formatBytes(sentBytes)}) to laptop."
+          }
+        } catch (exception: Exception) {
+          endStatus = 1
+          runOnUiThread {
+            shareTransferProgress = null
+            shareTransferLabel = ""
+            shareStatus = "Failed to send ${meta.displayName}: ${exception.message ?: "error"}"
+          }
+        } finally {
+          val endPayload = ByteBuffer.allocate(5).order(ByteOrder.BIG_ENDIAN)
+            .putInt(transferId)
+            .put(endStatus.toByte())
+            .array()
+          runCatching { writeFrameBlocking(output, FRAME_TYPE_FILE_END, endPayload) }
+        }
+      }
+    }
+  }
+
+  private fun openReceivedPhoneFile(file: ReceivedPhoneFile) {
+    val viewIntent = Intent(Intent.ACTION_VIEW)
+      .setDataAndType(file.uri, file.mimeType)
+      .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    runCatching { startActivity(viewIntent) }.onFailure {
+      shareStatus = "Saved ${file.fileName} in ${file.folderLabel}."
+    }
+  }
+
   private fun runBinarySessionLoop(socket: Socket, input: InputStream, output: DataOutputStream, transport: String) {
     activeTransport = transport
+    shareOnlySession = false
     sessionOutput = output
-    SessionNotification.show(this, transport, audioMode)
+    runOnUiThread {
+      sessionActiveUi = true
+      flushPendingSharesIfConnected()
+    }
+    SessionNotification.show(this, transport, audioMode, shareOnlySession)
     var pingScheduler: ScheduledExecutorService? = null
     try {
       pingScheduler = Executors.newSingleThreadScheduledExecutor()
@@ -1026,7 +1524,101 @@ class MainActivity : ComponentActivity() {
               runOnUiThread {
                 audioMode = mode
                 if (mode == 1) audioPlayer.reset()
-                SessionNotification.show(this, activeTransport, mode)
+                SessionNotification.show(this, activeTransport, mode, shareOnlySession)
+              }
+            }
+          }
+          FRAME_TYPE_CLIPBOARD_TEXT -> {
+            if (payload.size <= MAX_CLIPBOARD_BYTES) {
+              applyRemoteClipboardText(String(payload, StandardCharsets.UTF_8))
+            }
+          }
+          FRAME_TYPE_FILE_START -> {
+            if (payload.size in 16..MAX_FILE_START_BYTES) {
+              fileIncomingExecutor.execute {
+                val buf = ByteBuffer.wrap(payload).order(ByteOrder.BIG_ENDIAN)
+                val transferId = buf.int
+                val fileSize = buf.long
+                val nameLen = buf.short.toInt() and 0xFFFF
+                if (fileSize >= 0 && 14 + nameLen + 2 <= payload.size) {
+                  val nameBytes = ByteArray(nameLen)
+                  buf.get(nameBytes)
+                  val mimeLen = buf.short.toInt() and 0xFFFF
+                  if (14 + nameLen + 2 + mimeLen <= payload.size) {
+                    val mimeBytes = ByteArray(mimeLen)
+                    buf.get(mimeBytes)
+                    val safeName = shareStorage.beginIncomingFile(
+                      this,
+                      transferId,
+                      fileSize,
+                      String(nameBytes, StandardCharsets.UTF_8),
+                      String(mimeBytes, StandardCharsets.UTF_8)
+                    )
+                    if (safeName != null) {
+                      runOnUiThread {
+                        shareTransferProgress = 0f
+                        shareTransferLabel = "Receiving $safeName…"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+          FRAME_TYPE_FILE_CHUNK -> {
+            if (payload.size in 4..MAX_FILE_CHUNK_PAYLOAD_BYTES) {
+              fileIncomingExecutor.execute {
+                val transferId = ByteBuffer.wrap(payload, 0, 4).order(ByteOrder.BIG_ENDIAN).int
+                val progressPair = shareStorage.writeIncomingChunk(transferId, payload, 4, payload.size - 4)
+                if (progressPair != null) {
+                  val (received, total) = progressPair
+                  val frac = if (total > 0) received.toFloat() / total.toFloat() else 0.5f
+                  runOnUiThread {
+                    shareTransferProgress = frac.coerceIn(0f, 1f)
+                    shareTransferLabel = "Receiving (${ShareStorageHelper.formatBytes(received)})…"
+                  }
+                }
+              }
+            }
+          }
+          FRAME_TYPE_FILE_END -> {
+            if (payload.size >= 5) {
+              fileIncomingExecutor.execute {
+                val buf = ByteBuffer.wrap(payload).order(ByteOrder.BIG_ENDIAN)
+                val transferId = buf.int
+                val status = buf.get().toInt() and 0xFF
+                val saved = shareStorage.finishIncomingFile(this, transferId, status)
+                runOnUiThread {
+                  shareTransferProgress = null
+                  shareTransferLabel = ""
+                  if (saved != null) {
+                    receivedPhoneFiles = (listOf(saved) + receivedPhoneFiles).take(25)
+                    shareStatus = "Saved ${saved.fileName} to ${saved.folderLabel}."
+                  } else if (status != 0) {
+                    shareStatus = "Incoming transfer was cancelled."
+                  }
+                }
+              }
+            }
+          }
+          FRAME_TYPE_SESSION_MODE -> {
+            if (payload.isNotEmpty()) {
+              val isShareOnly = (payload[0].toInt() and 0xFF) == 1
+              shareOnlySession = isShareOnly
+              runOnUiThread {
+                if (isShareOnly) {
+                  audioPlayer.reset()
+                  player.reset()
+                  streamingWidth = 0
+                  streamingHeight = 0
+                  val msg = "Connected to Windows in Share mode (Clipboard & Files)."
+                  if (activeTransport == "Wi-Fi") {
+                    wifiStatus = msg
+                  } else {
+                    connectionStatus = msg
+                  }
+                }
+                SessionNotification.show(this, activeTransport, audioMode, isShareOnly)
               }
             }
           }
@@ -1039,12 +1631,17 @@ class MainActivity : ComponentActivity() {
     } finally {
       pingScheduler?.shutdownNow()
       sessionOutput = null
+      shareOnlySession = false
+      shareStorage.abortAllIncoming(this)
       SessionNotification.dismiss(this)
       audioPlayer.reset()
       player.reset()
       runOnUiThread {
         streamingWidth = 0
         streamingHeight = 0
+        sessionActiveUi = false
+        shareTransferProgress = null
+        shareTransferLabel = ""
       }
       try {
         socket.close()
@@ -1096,6 +1693,8 @@ class MainActivity : ComponentActivity() {
     usbExecutor.shutdownNow()
     wifiExecutor.shutdownNow()
     sendExecutor.shutdownNow()
+    fileTransferExecutor.shutdownNow()
+    fileIncomingExecutor.shutdownNow()
     super.onDestroy()
   }
 
@@ -1115,6 +1714,15 @@ class MainActivity : ComponentActivity() {
     const val FRAME_TYPE_AUDIO_PCM = 0x07
     const val FRAME_TYPE_TOUCH_EVENT = 0x08
     const val FRAME_TYPE_AUDIO_ROUTE = 0x09
+    const val FRAME_TYPE_CLIPBOARD_TEXT = 0x0A
+    const val FRAME_TYPE_FILE_START = 0x0B
+    const val FRAME_TYPE_FILE_CHUNK = 0x0C
+    const val FRAME_TYPE_FILE_END = 0x0D
+    const val FRAME_TYPE_SESSION_MODE = 0x0E
+    const val MAX_CLIPBOARD_BYTES = 1024 * 1024
+    const val MAX_FILE_START_BYTES = 8192
+    const val FILE_CHUNK_SIZE = 64 * 1024
+    const val MAX_FILE_CHUNK_PAYLOAD_BYTES = 4 + FILE_CHUNK_SIZE
     const val MAX_FRAME_BYTES = 16 * 1024 * 1024
   }
 }

@@ -79,5 +79,5 @@
 
 ## Next / Future Milestones
 
-- **Phase 10:** Link-to-Windows style Clipboard Sync & Drag-and-Drop File Sharing (pending owner confirmation that the phantom second-display fix clears `DISPLAY\MTT1337` completely).
+- [x] **Phase 10:** Link-to-Windows style Clipboard Sync & Drag-and-Drop File Sharing (`protocol` `0x0A`–`0x0E`, standalone single-screen `Share` mode + active Second Screen sync, `WM_CLIPBOARDUPDATE` + Android focus/notification clipboard sync, chunked drag-and-drop `DropZone` -> `MediaStore`, and Android `ACTION_SEND` / `ACTION_SEND_MULTIPLE` -> draggable Windows cards in `Downloads\AShare`).
 - This workspace has a local .NET 10 SDK in `.dotnet/`; it is ignored by Git.
