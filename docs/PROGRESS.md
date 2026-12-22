@@ -80,4 +80,5 @@
 ## Next / Future Milestones
 
 - [x] **Phase 10:** Link-to-Windows style Clipboard Sync & Drag-and-Drop File Sharing (`protocol` `0x0A`–`0x0E`, standalone single-screen `Share` mode + active Second Screen sync, `WM_CLIPBOARDUPDATE` + Android focus/notification clipboard sync, Control Phone Seamless edge bidirectional `scrcpy-server` clipboard sync + edge file drop bar, `ExtendedScreenDropDock` on virtual extended monitor, `ReverseShareReceiver` ADB port `39084` for Gallery **Share -> AShare** during Control Phone, `MediaStore` scoped storage on Android, and draggable Windows cards in `Downloads\AShare`).
+- [x] **Final Audit, Review & Documentation:** Cleaned stale `.planning/` artifacts, resolved code-review findings across `windows/` and `android/` (without altering UI layouts), updated `README.md` / `protocol/README.md` / `.gitignore`, verified Debug/Release builds and live USB phone launch, and added B.Tech Final Year Project Report ([docs/PROJECT_REPORT.md](PROJECT_REPORT.md)).
 - This workspace has a local .NET 10 SDK in `.dotnet/`; it is ignored by Git.
