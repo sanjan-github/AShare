@@ -6,12 +6,13 @@ The easiest way to try AShare is **Second Screen over Wi-Fi**. You do not need a
 
 ### 1. Download AShare
 
-Open the [AShare v1.0 release page](https://github.com/sanjan-github/AShare/releases/tag/v1.0).
+Open the [AShare release page](https://github.com/sanjan-github/AShare/releases).
 
-- On Windows, download `AShare-Windows-1.0.0-win-x64-portable.zip`. Right-click it, choose **Extract All**, then open `AShare.Windows.exe` in the extracted folder. There is no Windows setup installer in this release. If Windows says .NET is missing, install the [Microsoft .NET 10 Desktop Runtime for Windows x64](https://dotnet.microsoft.com/en-us/download/dotnet/10.0) and try again.
-- On Android, download `app-debug.apk` and open it. Android may ask you to allow the app you used to download the file to install apps. Follow the on-screen prompt, return to the APK, and finish installing AShare. The v1.0 release also lists `app-release-unsigned.apk`; do not choose that file because it is unsigned and cannot be installed directly.
+- On Windows, download **`AShare-Setup-1.0.0.exe`** and run it. It includes the .NET runtime, background service, and ADB tools — no separate downloads needed.
+  - *Prefer a portable copy?* Download `AShare-Windows-1.0.0-win-x64-portable.zip`, right-click it, choose **Extract All**, and open `AShare.Windows.exe`.
+- On Android, download the APK and open it. Android may ask you to allow the app you used to download the file to install apps. Follow the on-screen prompt, return to the APK, and finish installing AShare. Do not choose an `unsigned` APK because it cannot be installed directly.
 
-The Android app is not currently in Google Play. Only download it from the AShare GitHub release above. The APK in v1.0 is a debug build, not a production-signed build.
+The Android app is not currently in Google Play. Only download it from the AShare GitHub releases page above. Until a production-signed APK is published, the available APK is a debug build.
 
 ### 2. Connect over Wi-Fi (recommended)
 

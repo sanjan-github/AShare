@@ -597,7 +597,10 @@
                         IsChecked="True"
                         Checked="ClipboardAutoSyncCheckBox_Changed"
                         Unchecked="ClipboardAutoSyncCheckBox_Changed"
-                        Margin="0,8,0,13" TabIndex="20"/>
+                        Margin="0,8,0,6" TabIndex="20"/>
+              <TextBlock x:Name="ClipboardSyncStateText"
+                         Text="Clipboard sync: On — text copied on either device may be shared automatically."
+                         FontSize="12" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap" Margin="0,0,0,12"/>
               <Border Background="{DynamicResource SurfaceSecondaryBrush}"
                       BorderBrush="{DynamicResource BorderBrush}"
                       BorderThickness="1" CornerRadius="8" Padding="13" Margin="0,0,0,13">

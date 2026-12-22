@@ -4,10 +4,11 @@ Use your Android phone as a second screen for your Windows PC. AShare can also h
 
 ## Get AShare
 
-AShare is not currently available in Google Play. Download it from the project's [GitHub v1.0 release](https://github.com/sanjan-github/AShare/releases/tag/v1.0).
+AShare is not currently available in Google Play. Download the latest release from [GitHub Releases](https://github.com/sanjan-github/AShare/releases/tag/v1.0.1) (or [v1.0](https://github.com/sanjan-github/AShare/releases/tag/v1.0)).
 
-- **Windows:** [Download the portable ZIP](https://github.com/sanjan-github/AShare/releases/download/v1.0/AShare-Windows-1.0.0-win-x64-portable.zip). Extract the ZIP, then open `AShare.Windows.exe` inside the extracted folder. The v1.0 release does not include a Windows setup installer. If Windows says the app needs .NET, install the [Microsoft .NET 10 Desktop Runtime for Windows x64](https://dotnet.microsoft.com/en-us/download/dotnet/10.0), then open AShare again.
-- **Android:** [Download `app-debug.apk`](https://github.com/sanjan-github/AShare/releases/download/v1.0/app-debug.apk), open the downloaded file, and follow Android's prompts to install it. Android may ask you to allow your browser or file manager to install apps. The v1.0 release APK is the debug build; the other APK on the release page is unsigned and cannot be installed directly.
+- **Windows:** Download **`AShare-Setup-1.0.0.exe`** and run it. It includes everything AShare needs (no separate .NET download required).
+  - *Prefer a portable version?* Download `AShare-Windows-1.0.0-win-x64-portable.zip`, choose **Extract All**, and open `AShare.Windows.exe`.
+- **Android:** Download the APK from the release page, open it, and follow Android's prompts to install it. Android may ask you to allow your browser or file manager to install apps. *(The current release APK is a debug build until the maintainer publishes a production-signed APK; avoid the unsigned APK.)*
 
 ## Recommended first setup: Wi-Fi Second Screen
 
@@ -37,7 +38,7 @@ For more help, see the [Setup & User Guide](docs/SETUP.md).
 
 ## Requirements
 
-- Windows 10 or 11, 64-bit. The current Windows package needs the [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/en-us/download/dotnet/10.0) if it is not already installed.
+- Windows 10 or 11, 64-bit. The installer and portable package include the .NET 10 runtime.
 - Android 11 or later.
 - For Wi-Fi, both devices must be on the same Wi-Fi network or connected through one device's hotspot.
 

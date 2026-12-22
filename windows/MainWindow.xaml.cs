@@ -383,6 +383,7 @@ public partial class MainWindow : Window
             }
             MusicCaptureKeysCheckBox.IsChecked = settings.MusicCaptureMediaKeys;
             ClipboardAutoSyncCheckBox.IsChecked = settings.ClipboardAutoSync;
+            UpdateClipboardSyncStateText();
 
             var initialMode = settings.RememberLastMode
                 ? settings.DefaultMode
@@ -1749,6 +1750,7 @@ public partial class MainWindow : Window
         }
 
         settings.ClipboardAutoSync = ClipboardAutoSyncCheckBox.IsChecked == true;
+        UpdateClipboardSyncStateText();
         SaveSettings();
     }
 
@@ -1773,6 +1775,29 @@ public partial class MainWindow : Window
 
         clipboardGuard.RecordRemoteApplied(lastSyncedClipPreview);
         await TrySetClipboardTextWithRetryAsync(lastSyncedClipPreview);
+    }
+
+    private void UpdateClipboardSyncStateText()
+    {
+        if (ClipboardSyncStateText is null)
+        {
+            return;
+        }
+        ClipboardSyncStateText.Text = ClipboardAutoSyncCheckBox?.IsChecked == true
+            ? "Clipboard sync: On — text copied on either device may be shared automatically."
+            : "Clipboard sync: Off — copied text is only sent when you click Send laptop clipboard.";
+    }
+
+    private static string GetAndroidDestinationPath(string fileName)
+    {
+        var ext = Path.GetExtension(fileName).ToLowerInvariant();
+        var folder = ext switch
+        {
+            ".jpg" or ".jpeg" or ".png" or ".gif" or ".webp" or ".bmp" or ".heic" or ".heif" => "Pictures/AShare",
+            ".mp4" or ".mov" or ".mkv" or ".webm" or ".avi" or ".3gp" => "Movies/AShare",
+            _ => "Downloads/AShare"
+        };
+        return $"{folder}/{fileName}";
     }
 
     private void RecordRecentTransfer(string fileName, string direction)
@@ -1800,8 +1825,8 @@ public partial class MainWindow : Window
                              progress.Direction.Contains("Sending", StringComparison.OrdinalIgnoreCase);
                 if (isSent)
                 {
-                    ShareConfirmationTitle.Text = "Sent successfully";
-                    ShareConfirmationDetail.Text = $"{progress.FileName} was saved on your phone in Pictures/AShare, Movies/AShare, or Downloads/AShare.";
+                    ShareConfirmationTitle.Text = "Sent to phone";
+                    ShareConfirmationDetail.Text = GetAndroidDestinationPath(progress.FileName);
                     ShareConfirmationOpenButton.Visibility = Visibility.Collapsed;
                     ShareConfirmationBanner.Visibility = Visibility.Visible;
                     RecordRecentTransfer(progress.FileName, "Sent to phone");
@@ -1836,8 +1861,8 @@ public partial class MainWindow : Window
             }
             ShareReceivedEmptyText.Visibility = Visibility.Collapsed;
             ShareConnectionStatus.Text = $"Received {item.FileName} into Downloads\\AShare.";
-            ShareConfirmationTitle.Text = "Received successfully";
-            ShareConfirmationDetail.Text = $"{item.FileName} was saved on your PC in Downloads\\AShare.";
+            ShareConfirmationTitle.Text = "Received on PC";
+            ShareConfirmationDetail.Text = $@"Downloads\AShare\{item.FileName}";
             ShareConfirmationOpenButton.Visibility = Visibility.Visible;
             ShareConfirmationBanner.Visibility = Visibility.Visible;
             RecordRecentTransfer(item.FileName, "Received on PC");
