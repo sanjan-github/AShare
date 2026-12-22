@@ -17,6 +17,7 @@ public partial class MainWindow : Window
 {
     private const string ModeSecondScreen = "second_screen";
     private const string ModeControlPhone = "control_phone";
+    private const string ModeMusicShare = "music_share";
     private const string ThemeSystem = "system";
     private const string ThemeLight = "light";
     private const string ThemeDark = "dark";
@@ -37,6 +38,8 @@ public partial class MainWindow : Window
         public string ControlPhoneMode { get; set; } = "mirror";
         public string ControlPhoneEdge { get; set; } = "right";
         public string ControlPhoneSpeed { get; set; } = "0.5";
+        public string MusicAudioMode { get; set; } = "laptop";
+        public bool MusicCaptureMediaKeys { get; set; } = true;
     }
 
     private sealed record ThemePalette(
@@ -111,7 +114,10 @@ public partial class MainWindow : Window
     private readonly ScrcpyInstaller scrcpyInstaller = new();
     private readonly ScrcpyController scrcpyController = new();
     private readonly SeamlessPhoneControlBridge seamlessBridge = new();
+    private readonly MusicShareController musicController = new();
     private IReadOnlyList<AdbDevice> knownControlDevices = Array.Empty<AdbDevice>();
+    private HwndSource? windowHwndSource;
+    private bool mediaHotkeysRegistered;
     private AppSettings settings = new();
     private string currentMode = ModeSecondScreen;
     private bool isApplyingSettingsUi;
@@ -182,6 +188,7 @@ public partial class MainWindow : Window
         });
         scrcpyController.SessionEnded += error => Dispatcher.BeginInvoke(() => HandleControlSessionEnded(error));
         seamlessBridge.SessionEnded += error => Dispatcher.BeginInvoke(() => HandleControlSessionEnded(error));
+        musicController.SessionEnded += error => Dispatcher.BeginInvoke(() => HandleMusicSessionEnded(error));
         seamlessBridge.PhoneFocusChanged += controllingPhone => Dispatcher.BeginInvoke(() =>
         {
             if (!seamlessBridge.IsRunning)
@@ -201,6 +208,12 @@ public partial class MainWindow : Window
     {
         base.OnSourceInitialized(e);
         ApplyTheme(settings.Theme);
+        var hwnd = new WindowInteropHelper(this).Handle;
+        if (hwnd != IntPtr.Zero)
+        {
+            windowHwndSource = HwndSource.FromHwnd(hwnd);
+            windowHwndSource?.AddHook(WindowHotKeyHook);
+        }
     }
 
     private async void MainWindow_Loaded(object sender, RoutedEventArgs e)
@@ -276,8 +289,18 @@ public partial class MainWindow : Window
             ControlSpeedCombo.SelectedIndex = ControlSpeedCombo.SelectedIndex < 0 ? 1 : ControlSpeedCombo.SelectedIndex;
             UpdateControlModeHint();
 
-            var initialMode = settings.RememberLastMode && settings.DefaultMode == ModeControlPhone
-                ? ModeControlPhone
+            if (string.Equals(settings.MusicAudioMode, "both", StringComparison.OrdinalIgnoreCase))
+            {
+                MusicAudioBothRadio.IsChecked = true;
+            }
+            else
+            {
+                MusicAudioLaptopRadio.IsChecked = true;
+            }
+            MusicCaptureKeysCheckBox.IsChecked = settings.MusicCaptureMediaKeys;
+
+            var initialMode = settings.RememberLastMode
+                ? settings.DefaultMode
                 : ModeSecondScreen;
             SwitchMode(initialMode, savePreference: false);
             ApplyTheme(settings.Theme);
@@ -291,14 +314,24 @@ public partial class MainWindow : Window
 
     private void SwitchMode(string mode, bool savePreference = true)
     {
-        currentMode = mode == ModeControlPhone ? ModeControlPhone : ModeSecondScreen;
+        currentMode = mode switch
+        {
+            ModeControlPhone => ModeControlPhone,
+            ModeMusicShare => ModeMusicShare,
+            _ => ModeSecondScreen
+        };
+
+        var isScreen = currentMode == ModeSecondScreen;
         var isControl = currentMode == ModeControlPhone;
+        var isMusic = currentMode == ModeMusicShare;
 
-        SecondScreenPanel.Visibility = isControl ? Visibility.Collapsed : Visibility.Visible;
+        SecondScreenPanel.Visibility = isScreen ? Visibility.Visible : Visibility.Collapsed;
         ControlPhonePanel.Visibility = isControl ? Visibility.Visible : Visibility.Collapsed;
+        MusicSharePanel.Visibility = isMusic ? Visibility.Visible : Visibility.Collapsed;
 
-        ModeSecondScreenButton.Style = (Style)FindResource(isControl ? "SecondarySurfaceButton" : "PrimaryAccentButton");
+        ModeSecondScreenButton.Style = (Style)FindResource(isScreen ? "PrimaryAccentButton" : "SecondarySurfaceButton");
         ModeControlPhoneButton.Style = (Style)FindResource(isControl ? "PrimaryAccentButton" : "SecondarySurfaceButton");
+        ModeMusicShareButton.Style = (Style)FindResource(isMusic ? "PrimaryAccentButton" : "SecondarySurfaceButton");
 
         if (savePreference && settings.RememberLastMode && !isApplyingSettingsUi)
         {
@@ -315,7 +348,8 @@ public partial class MainWindow : Window
     {
         var screenConnected = phoneConnection.IsConnected || wifiHost.IsConnected;
         var controlRunning = IsAnyPhoneControlRunning;
-        if (!screenConnected && !controlRunning)
+        var musicRunning = musicController.IsRunning;
+        if (!screenConnected && !controlRunning && !musicRunning)
         {
             SessionBar.Visibility = Visibility.Collapsed;
             return;
@@ -335,18 +369,26 @@ public partial class MainWindow : Window
         {
             parts.Add("Phone Control active");
         }
+        if (musicRunning)
+        {
+            parts.Add("Music Share active");
+        }
         SessionBarStatus.Text = string.Join("  •  ", parts);
 
-        SessionSwitchModeButton.Content = currentMode == ModeSecondScreen
-            ? "Go to Control Phone"
-            : "Go to Second Screen";
+        SessionSwitchModeButton.Content = currentMode switch
+        {
+            ModeSecondScreen => "Go to Control Phone",
+            ModeControlPhone => "Go to Music Share",
+            _ => "Go to Second Screen"
+        };
         SessionSwitchAudioButton.Visibility = screenConnected ? Visibility.Visible : Visibility.Collapsed;
         SessionSwitchAudioButton.Content = GetSelectedAudioMode() == 1
             ? "Audio: Laptop only"
             : "Audio: Phone + Laptop";
-        SessionDisconnectButton.Content = screenConnected && controlRunning
+        var activeCount = (screenConnected ? 1 : 0) + (controlRunning ? 1 : 0) + (musicRunning ? 1 : 0);
+        SessionDisconnectButton.Content = activeCount > 1
             ? "Disconnect all"
-            : controlRunning ? "Stop control" : "Disconnect";
+            : controlRunning ? "Stop control" : musicRunning ? "Stop music" : "Disconnect";
     }
 
     private void ApplyTheme(string themeMode)
@@ -470,6 +512,11 @@ public partial class MainWindow : Window
         SwitchMode(ModeControlPhone);
     }
 
+    private void ModeMusicShareButton_Click(object sender, RoutedEventArgs e)
+    {
+        SwitchMode(ModeMusicShare);
+    }
+
     private void ThemeCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (isApplyingSettingsUi || ThemeCombo.SelectedItem is not ComboBoxItem item || item.Tag is not string mode)
@@ -499,7 +546,12 @@ public partial class MainWindow : Window
 
     private void SessionSwitchModeButton_Click(object sender, RoutedEventArgs e)
     {
-        SwitchMode(currentMode == ModeSecondScreen ? ModeControlPhone : ModeSecondScreen);
+        SwitchMode(currentMode switch
+        {
+            ModeSecondScreen => ModeControlPhone,
+            ModeControlPhone => ModeMusicShare,
+            _ => ModeSecondScreen
+        });
     }
 
     private void SessionSwitchAudioButton_Click(object sender, RoutedEventArgs e)
@@ -542,6 +594,12 @@ public partial class MainWindow : Window
                 await seamlessBridge.StopAsync();
                 SetControlUiRunning(false);
                 ControlStatus.Text = "Phone control stopped.";
+            }
+            if (musicController.IsRunning)
+            {
+                await musicController.StopAsync();
+                SetMusicUiRunning(false);
+                MusicStatus.Text = "Music Share stopped.";
             }
             MainStatus.Text = "Ready — scan the QR code or connect a USB cable.";
         }
@@ -809,56 +867,22 @@ public partial class MainWindow : Window
 
     private async Task RefreshControlDevicesAsync(string? preferSerial = null)
     {
-        var previousSerial = preferSerial ?? (ControlDeviceCombo.SelectedItem as ComboBoxItem)?.Tag as string;
+        var previousControlSerial = preferSerial ?? (ControlDeviceCombo.SelectedItem as ComboBoxItem)?.Tag as string;
+        var previousMusicSerial = preferSerial ?? (MusicDeviceCombo.SelectedItem as ComboBoxItem)?.Tag as string;
         try
         {
             var devices = await AdbClient.ListDevicesAsync();
             knownControlDevices = devices;
-            ControlDeviceCombo.Items.Clear();
-
-            ComboBoxItem? selectedItem = null;
-            foreach (var device in devices)
-            {
-                var item = new ComboBoxItem
-                {
-                    Content = device.DisplayName,
-                    Tag = device.Serial
-                };
-                ControlDeviceCombo.Items.Add(item);
-
-                if (selectedItem is null &&
-                    ((previousSerial is not null && device.Serial == previousSerial) ||
-                     (previousSerial is null && device.State == "device")))
-                {
-                    selectedItem = item;
-                }
-            }
-
-            if (selectedItem is null && ControlDeviceCombo.Items.Count > 0)
-            {
-                selectedItem = (ComboBoxItem)ControlDeviceCombo.Items[0];
-            }
-
-            ControlDeviceCombo.SelectedItem = selectedItem;
+            PopulateDeviceCombo(ControlDeviceCombo, devices, previousControlSerial);
+            PopulateDeviceCombo(MusicDeviceCombo, devices, previousMusicSerial);
 
             if (!IsAnyPhoneControlRunning)
             {
-                if (devices.Count == 0)
-                {
-                    ControlStatus.Text = "No phone found yet. Plug in USB or connect over Wireless debugging, then click Refresh.";
-                }
-                else if (devices.Any(d => d.State == "unauthorized"))
-                {
-                    ControlStatus.Text = "Unlock your phone and tap Allow on the \"Allow USB debugging?\" prompt.";
-                }
-                else if (devices.All(d => d.State == "offline"))
-                {
-                    ControlStatus.Text = "Phone connection is offline. Replug the USB cable or toggle Wireless debugging.";
-                }
-                else
-                {
-                    ControlStatus.Text = "Phone ready. Pick a mode and click Start control.";
-                }
+                UpdateDeviceStatusText(ControlStatus, devices, "Phone ready. Pick a mode and click Start control.");
+            }
+            if (!musicController.IsRunning)
+            {
+                UpdateDeviceStatusText(MusicStatus, devices, "Phone ready. Pick an audio option and click Start music share.");
             }
         }
         catch (Exception exception) when (exception is IOException or TimeoutException or Win32Exception)
@@ -867,8 +891,321 @@ public partial class MainWindow : Window
             {
                 ControlStatus.Text = exception.Message;
             }
+            if (!musicController.IsRunning)
+            {
+                MusicStatus.Text = exception.Message;
+            }
         }
     }
+
+    private static void PopulateDeviceCombo(ComboBox combo, IReadOnlyList<AdbDevice> devices, string? preferSerial)
+    {
+        combo.Items.Clear();
+        ComboBoxItem? selectedItem = null;
+        foreach (var device in devices)
+        {
+            var item = new ComboBoxItem
+            {
+                Content = device.DisplayName,
+                Tag = device.Serial
+            };
+            combo.Items.Add(item);
+
+            if (selectedItem is null &&
+                ((preferSerial is not null && device.Serial == preferSerial) ||
+                 (preferSerial is null && device.State == "device")))
+            {
+                selectedItem = item;
+            }
+        }
+
+        if (selectedItem is null && combo.Items.Count > 0)
+        {
+            selectedItem = (ComboBoxItem)combo.Items[0];
+        }
+        combo.SelectedItem = selectedItem;
+    }
+
+    private static void UpdateDeviceStatusText(TextBlock target, IReadOnlyList<AdbDevice> devices, string readyText)
+    {
+        if (devices.Count == 0)
+        {
+            target.Text = "No phone found yet. Plug in USB or connect over Wireless debugging, then click Refresh.";
+        }
+        else if (devices.Any(d => d.State == "unauthorized"))
+        {
+            target.Text = "Unlock your phone and tap Allow on the \"Allow USB debugging?\" prompt.";
+        }
+        else if (devices.All(d => d.State == "offline"))
+        {
+            target.Text = "Phone connection is offline. Replug the USB cable or toggle Wireless debugging.";
+        }
+        else
+        {
+            target.Text = readyText;
+        }
+    }
+
+    private async Task<AdbDevice?> ResolveReadyDeviceAsync(ComboBox combo, TextBlock statusTarget)
+    {
+        if (combo.SelectedItem is not ComboBoxItem)
+        {
+            await RefreshControlDevicesAsync();
+        }
+
+        var selectedSerial = (combo.SelectedItem as ComboBoxItem)?.Tag as string;
+        var selectedDevice = knownControlDevices.FirstOrDefault(d => d.Serial == selectedSerial);
+        if (selectedDevice is null)
+        {
+            statusTarget.Text = "No phone found. Connect a USB cable (set to File Transfer) or connect over Wireless debugging, and make sure USB debugging is turned on in Developer options.";
+            return null;
+        }
+
+        if (selectedDevice.State == "unauthorized")
+        {
+            statusTarget.Text = "Unlock your phone and tap Allow on the \"Allow USB debugging?\" prompt.";
+            return null;
+        }
+
+        if (selectedDevice.State != "device")
+        {
+            statusTarget.Text = $"Phone is currently {selectedDevice.State}. Replug the USB cable or toggle Wireless debugging and click Refresh.";
+            return null;
+        }
+
+        return selectedDevice;
+    }
+
+    private void SetMusicUiRunning(bool running)
+    {
+        StartMusicButton.IsEnabled = !running;
+        StopMusicButton.IsEnabled = running;
+        MusicAudioLaptopRadio.IsEnabled = !running;
+        MusicAudioBothRadio.IsEnabled = !running;
+        MusicDeviceCombo.IsEnabled = !running;
+        MusicRefreshDevicesButton.IsEnabled = !running;
+        UpdateMediaHotkeyRegistration();
+    }
+
+    private void HandleMusicSessionEnded(string? error)
+    {
+        SetMusicUiRunning(false);
+        if (!string.IsNullOrWhiteSpace(error))
+        {
+            MusicStatus.Text = error;
+            MainStatus.Text = error;
+        }
+        else
+        {
+            MusicStatus.Text = "Music Share stopped.";
+            if (!phoneConnection.IsConnected && !wifiHost.IsConnected && !IsAnyPhoneControlRunning)
+            {
+                MainStatus.Text = "Ready — scan the QR code or connect a USB cable.";
+            }
+        }
+        UpdateSessionBar();
+    }
+
+    private void MusicAudioRadio_Checked(object sender, RoutedEventArgs e)
+    {
+        if (!IsLoaded || isApplyingSettingsUi)
+        {
+            return;
+        }
+
+        settings.MusicAudioMode = MusicAudioBothRadio.IsChecked == true ? "both" : "laptop";
+        SaveSettings();
+    }
+
+    private void MusicCaptureKeysCheckBox_Changed(object sender, RoutedEventArgs e)
+    {
+        if (!IsLoaded || isApplyingSettingsUi)
+        {
+            return;
+        }
+
+        settings.MusicCaptureMediaKeys = MusicCaptureKeysCheckBox.IsChecked == true;
+        SaveSettings();
+        UpdateMediaHotkeyRegistration();
+    }
+
+    private async void StartMusicButton_Click(object sender, RoutedEventArgs e)
+    {
+        var selectedDevice = await ResolveReadyDeviceAsync(MusicDeviceCombo, MusicStatus);
+        if (selectedDevice is null)
+        {
+            return;
+        }
+
+        StartMusicButton.IsEnabled = false;
+        MusicAudioLaptopRadio.IsEnabled = false;
+        MusicAudioBothRadio.IsEnabled = false;
+        MusicDeviceCombo.IsEnabled = false;
+        MusicRefreshDevicesButton.IsEnabled = false;
+
+        var source = MusicAudioBothRadio.IsChecked == true
+            ? MusicShareAudioSource.PhoneAndLaptop
+            : MusicShareAudioSource.LaptopOnly;
+
+        try
+        {
+            var scrcpyExe = await scrcpyInstaller.EnsureInstalledAsync(msg =>
+                Dispatcher.BeginInvoke(() => MusicStatus.Text = msg));
+
+            MusicStatus.Text = "Starting Music Share…";
+            await musicController.StartAsync(scrcpyExe, selectedDevice.Serial, source);
+
+            SetMusicUiRunning(true);
+            MusicStatus.Text = source == MusicShareAudioSource.PhoneAndLaptop
+                ? "Streaming phone audio to both phone & laptop speakers."
+                : "Streaming phone audio to laptop speakers.";
+            MainStatus.Text = MusicStatus.Text;
+            UpdateSessionBar();
+        }
+        catch (Exception exception) when (exception is IOException or InvalidDataException or PlatformNotSupportedException or
+                                             UnauthorizedAccessException or HttpRequestException or TaskCanceledException or
+                                             Win32Exception or InvalidOperationException or ArgumentException)
+        {
+            SetMusicUiRunning(false);
+            MusicStatus.Text = exception.Message;
+            UpdateSessionBar();
+        }
+    }
+
+    private async void StopMusicButton_Click(object sender, RoutedEventArgs e)
+    {
+        StopMusicButton.IsEnabled = false;
+        await musicController.StopAsync();
+        SetMusicUiRunning(false);
+        MusicStatus.Text = "Music Share stopped.";
+        if (!phoneConnection.IsConnected && !wifiHost.IsConnected && !IsAnyPhoneControlRunning)
+        {
+            MainStatus.Text = "Ready — scan the QR code or connect a USB cable.";
+        }
+        UpdateSessionBar();
+    }
+
+    private Task SendSelectedMusicKeyAsync(int keyCode)
+    {
+        return SendMusicKeyCoreAsync(keyCode);
+    }
+
+    private async Task SendMusicKeyCoreAsync(int keyCode)
+    {
+        var serial = musicController.ActiveSerial ?? (MusicDeviceCombo.SelectedItem as ComboBoxItem)?.Tag as string;
+        if (string.IsNullOrWhiteSpace(serial))
+        {
+            var resolved = await ResolveReadyDeviceAsync(MusicDeviceCombo, MusicStatus);
+            serial = resolved?.Serial;
+        }
+        if (string.IsNullOrWhiteSpace(serial))
+        {
+            return;
+        }
+
+        try
+        {
+            await MusicShareController.SendMediaKeyAsync(serial, keyCode);
+        }
+        catch (Exception exception) when (exception is IOException or TimeoutException or Win32Exception)
+        {
+            MusicStatus.Text = exception.Message;
+        }
+    }
+
+    private async void MusicPrevButton_Click(object sender, RoutedEventArgs e) =>
+        await SendSelectedMusicKeyAsync(MusicShareController.KeyCodeMediaPrevious);
+
+    private async void MusicPlayPauseButton_Click(object sender, RoutedEventArgs e) =>
+        await SendSelectedMusicKeyAsync(MusicShareController.KeyCodeMediaPlayPause);
+
+    private async void MusicNextButton_Click(object sender, RoutedEventArgs e) =>
+        await SendSelectedMusicKeyAsync(MusicShareController.KeyCodeMediaNext);
+
+    private async void MusicVolDownButton_Click(object sender, RoutedEventArgs e) =>
+        await SendSelectedMusicKeyAsync(MusicShareController.KeyCodeVolumeDown);
+
+    private async void MusicVolUpButton_Click(object sender, RoutedEventArgs e) =>
+        await SendSelectedMusicKeyAsync(MusicShareController.KeyCodeVolumeUp);
+
+    private void UpdateMediaHotkeyRegistration()
+    {
+        var hwnd = new WindowInteropHelper(this).Handle;
+        if (hwnd == IntPtr.Zero)
+        {
+            return;
+        }
+
+        var shouldRegister = musicController.IsRunning && MusicCaptureKeysCheckBox?.IsChecked == true;
+        if (shouldRegister == mediaHotkeysRegistered)
+        {
+            return;
+        }
+
+        const uint ModNorepeat = 0x4000;
+        const uint VkMediaNextTrack = 0xB0;
+        const uint VkMediaPrevTrack = 0xB1;
+        const uint VkMediaPlayPause = 0xB3;
+
+        if (shouldRegister)
+        {
+            _ = RegisterHotKey(hwnd, 9001, ModNorepeat, VkMediaPlayPause);
+            _ = RegisterHotKey(hwnd, 9002, ModNorepeat, VkMediaNextTrack);
+            _ = RegisterHotKey(hwnd, 9003, ModNorepeat, VkMediaPrevTrack);
+            mediaHotkeysRegistered = true;
+        }
+        else
+        {
+            UnregisterMediaHotkeys();
+        }
+    }
+
+    private void UnregisterMediaHotkeys()
+    {
+        if (!mediaHotkeysRegistered)
+        {
+            return;
+        }
+        var hwnd = new WindowInteropHelper(this).Handle;
+        if (hwnd != IntPtr.Zero)
+        {
+            _ = UnregisterHotKey(hwnd, 9001);
+            _ = UnregisterHotKey(hwnd, 9002);
+            _ = UnregisterHotKey(hwnd, 9003);
+        }
+        mediaHotkeysRegistered = false;
+    }
+
+    private IntPtr WindowHotKeyHook(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+    {
+        const int WmHotKey = 0x0312;
+        if (msg == WmHotKey && musicController.IsRunning)
+        {
+            var id = wParam.ToInt32();
+            if (id == 9001)
+            {
+                _ = SendSelectedMusicKeyAsync(MusicShareController.KeyCodeMediaPlayPause);
+                handled = true;
+            }
+            else if (id == 9002)
+            {
+                _ = SendSelectedMusicKeyAsync(MusicShareController.KeyCodeMediaNext);
+                handled = true;
+            }
+            else if (id == 9003)
+            {
+                _ = SendSelectedMusicKeyAsync(MusicShareController.KeyCodeMediaPrevious);
+                handled = true;
+            }
+        }
+        return IntPtr.Zero;
+    }
+
+    [DllImport("user32.dll")]
+    private static extern bool RegisterHotKey(IntPtr hWnd, int id, uint fsModifiers, uint vk);
+
+    [DllImport("user32.dll")]
+    private static extern bool UnregisterHotKey(IntPtr hWnd, int id);
 
     private async void StartControlButton_Click(object sender, RoutedEventArgs e)
     {
@@ -1287,8 +1624,11 @@ public partial class MainWindow : Window
 
         e.Cancel = true;
         SystemEvents.UserPreferenceChanged -= SystemEvents_UserPreferenceChanged;
+        UnregisterMediaHotkeys();
+        windowHwndSource?.RemoveHook(WindowHotKeyHook);
         await scrcpyController.StopAsync();
         await seamlessBridge.StopAsync();
+        await musicController.StopAsync();
         await phoneConnection.DisconnectAsync();
         await wifiHost.StopHostingAsync();
         await Task.WhenAny(TurnVirtualScreenOffSafelyAsync(), Task.Delay(2500));

@@ -60,9 +60,21 @@ AShare turns your Android phone into a low-latency **Second Screen** for Windows
 2. Select your device (USB or Wireless debugging) and click **Start control**. On first use, AShare downloads and SHA-256-verifies `scrcpy` v5.1 into `%LocalAppData%\AShare\scrcpy\v5.1`.
 5. **Wireless debugging (Android 11+):** Expand **Wireless debugging**, pair once with the pairing IP:port + 6-digit code shown on your phone, then connect using the main Wireless debugging IP:port. **Security warning:** Only enable Wireless debugging on trusted private Wi-Fi and turn it off before joining public Wi-Fi.
 
+5. **Shortcuts & seamless cursor (Control Phone):**
+   - Check the hint row under Control Phone for active shortcuts (`Esc = Back`, `Win = Home`, `Win + Tab = Recent apps`, `Shift + Right-click = Back` in Mirror, `Alt = release` in Alt capture).
+
 ---
 
-## 5. Building Release Artifacts from Source
+## 5. Using Music Share (Phone Audio → Laptop)
+
+1. Switch to **Music Share** on Windows.
+2. Pick **Laptop speakers only** (routes all phone audio to Windows and mutes the phone) or **Phone + Laptop (Android 13+)** (plays on both simultaneously).
+3. Select your phone (USB or Wireless debugging) and click **Start music share**.
+4. Use **Prev**, **Play / Pause**, **Next**, **Vol -**, **Vol +** in AShare—or enable **Forward laptop media keys** to control phone music with your keyboard's physical media keys.
+
+---
+
+## 6. Building Release Artifacts from Source
 
 ### Windows Installer & Portable Package
 From the repository root (PowerShell):

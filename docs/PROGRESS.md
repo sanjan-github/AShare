@@ -64,6 +64,11 @@
 - [x] Add the **Control your phone** card, `Alt` mouse-release tip, and collapsible **Wireless debugging** UI (with public Wi-Fi warning) to `MainWindow`, plus `THIRD_PARTY_NOTICES.md` attribution.
 - [x] Confirm Control Phone mode (Mirror + Control, Mouse & Keyboard only, `Alt` mouse release, Stop cleanup, and USB / Wireless debugging) on the owner's phone. Owner confirmed it works very well.
 
+## Phase 9 — Music Share (v1.2)
+
+- [x] Add `MusicShareController` using headless `scrcpy` audio-only streaming (`--no-video --no-window --require-audio`, `output` and `playback --audio-dup` modes) and ADB media/volume keyevent dispatch.
+- [x] Add the **Music Share** tab (`MusicSharePanel`) with **Prev**, **Play / Pause**, **Next**, **Vol -**, **Vol +**, optional laptop media hotkey forwarding (`RegisterHotKey`), `SessionBar` integration, and `settings.json` persistence.
+
 ## Phase 7 — UI Design Polish, Installer & Signed APK (v1.0)
 
 - [x] Apply 60:30:10 color system (`Light`, `Dark`, `AMOLED black`, and `Follow system`) and Golden Ratio proportions/typography to Windows (`App.xaml`, `MainWindow.xaml`, `MainWindow.xaml.cs`) with JSON settings persistence (`%LocalAppData%\AShare\settings.json`), top segmented mode switcher, sticky `SessionBar`, and dismissible `FirstLaunchGuideCard`.

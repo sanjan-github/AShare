@@ -13,5 +13,9 @@
 - [x] **Phase 8: Control Phone Mode** — Use laptop mouse & keyboard to control the phone (`scrcpy` v5.1 UHID Mirror + Mouse-only modes, USB & wireless debugging pairing).
 - [x] **Phase 08.1: Seamless Mouse Raw Input Fix for Control Phone**
 - [x] **Phase 7: UI Design Polish, Installer & Signed APK (v1.0)** — Impeccable design (60:30:10 rule, Golden Ratio proportions, Light/Dark/System/AMOLED themes, anti-AI-slop), Windows installer + service packaging, Android release APK, docs.
-- [ ] **Phase 9: Music Share (v1.2)** — Phone audio to laptop (`scrcpy` audio), media control keys across devices.
+- [x] **Phase 9: Music Share (v1.2)** — Phone audio to laptop (`scrcpy` audio), media control keys across devices.
 - [ ] **Phase 10: Clipboard Sync & Drag-and-Drop File Sharing** — Copy/paste text sync and drag-and-drop file transfer between laptop and phone (Link to Windows style).
+
+### Phase 9: Music Share (v1.2)
+- Stream phone audio to Windows speakers (`--audio-source=output` or `--audio-source=playback --audio-dup`) over USB or Wireless debugging.
+- Provide media playback & volume keys (`Prev`, `Play / Pause`, `Next`, `Vol -`, `Vol +`) plus optional laptop media hotkey forwarding.

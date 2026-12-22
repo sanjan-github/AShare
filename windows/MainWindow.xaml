@@ -1,8 +1,8 @@
 <Window x:Class="AShare.Windows.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="AShare" Height="740" Width="580"
-        MinHeight="580" MinWidth="480"
+        Title="AShare" Height="740" Width="620"
+        MinHeight="580" MinWidth="500"
         WindowStartupLocation="CenterScreen"
         Background="{DynamicResource CanvasBrush}"
         Foreground="{DynamicResource TextPrimaryBrush}">
@@ -32,7 +32,7 @@
       </StackPanel>
 
       <!-- Main view -->
-      <StackPanel x:Name="MainView" Visibility="Visible" MaxWidth="520">
+      <StackPanel x:Name="MainView" Visibility="Visible" MaxWidth="560">
         <!-- Header + Settings button -->
         <Grid Margin="0,0,0,13">
           <Grid.ColumnDefinitions>
@@ -96,8 +96,10 @@
                        Text="1. Second Screen extends your Windows desktop onto your phone over Wi-Fi QR or USB."/>
             <TextBlock FontSize="13" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap" Margin="0,0,0,5"
                        Text="2. Control Phone lets your laptop mouse and keyboard drive your phone over USB or Wireless debugging."/>
+            <TextBlock FontSize="13" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap" Margin="0,0,0,5"
+                       Text="3. Music Share streams phone audio to your laptop speakers and controls playback."/>
             <TextBlock FontSize="13" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap"
-                       Text="3. Open Settings anytime to pick frame rate, audio output, or Light / Dark / AMOLED black theme."/>
+                       Text="4. Open Settings anytime to pick frame rate, audio output, or Light / Dark / AMOLED black theme."/>
           </StackPanel>
         </Border>
 
@@ -110,6 +112,8 @@
               <ColumnDefinition Width="*"/>
               <ColumnDefinition Width="5"/>
               <ColumnDefinition Width="*"/>
+              <ColumnDefinition Width="5"/>
+              <ColumnDefinition Width="*"/>
             </Grid.ColumnDefinitions>
             <Button x:Name="ModeSecondScreenButton" Grid.Column="0"
                     Content="Second Screen"
@@ -119,6 +123,10 @@
                     Content="Control Phone"
                     Click="ModeControlPhoneButton_Click"
                     Style="{StaticResource SecondarySurfaceButton}" TabIndex="4"/>
+            <Button x:Name="ModeMusicShareButton" Grid.Column="4"
+                    Content="Music Share"
+                    Click="ModeMusicShareButton_Click"
+                    Style="{StaticResource SecondarySurfaceButton}" TabIndex="5"/>
           </Grid>
         </Border>
 
@@ -282,6 +290,61 @@
                              Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap"/>
                 </StackPanel>
               </Expander>
+            </StackPanel>
+          </Border>
+        </StackPanel>
+
+        <!-- Music Share mode panel -->
+        <StackPanel x:Name="MusicSharePanel" Visibility="Collapsed">
+          <Border Background="{DynamicResource SurfaceBrush}"
+                  BorderBrush="{DynamicResource BorderBrush}"
+                  BorderThickness="1" CornerRadius="13" Padding="21" Margin="0,0,0,13">
+            <StackPanel>
+              <TextBlock Text="Music Share" FontSize="21" FontWeight="SemiBold"/>
+              <TextBlock x:Name="MusicStatus"
+                         Text="Stream music and media audio from your phone to your laptop speakers over USB or Wireless debugging."
+                         Margin="0,5,0,13" FontSize="13" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap"/>
+
+              <StackPanel Orientation="Horizontal" Margin="0,0,0,13">
+                <RadioButton x:Name="MusicAudioLaptopRadio" Content="Laptop speakers only" GroupName="MusicAudioSource"
+                             IsChecked="True" Checked="MusicAudioRadio_Checked" Margin="0,0,21,0"/>
+                <RadioButton x:Name="MusicAudioBothRadio" Content="Phone + Laptop (Android 13+)" GroupName="MusicAudioSource"
+                             Checked="MusicAudioRadio_Checked"/>
+              </StackPanel>
+
+              <Grid Margin="0,0,0,13">
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="*"/>
+                  <ColumnDefinition Width="8"/>
+                  <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <ComboBox x:Name="MusicDeviceCombo" Grid.Column="0"/>
+                <Button x:Name="MusicRefreshDevicesButton" Grid.Column="2" Content="Refresh"
+                        Click="RefreshDevicesButton_Click"/>
+              </Grid>
+
+              <StackPanel Orientation="Horizontal" Margin="0,0,0,13">
+                <Button x:Name="StartMusicButton" Content="Start music share" Click="StartMusicButton_Click"
+                        Style="{StaticResource PrimaryAccentButton}" Margin="0,0,8,0"/>
+                <Button x:Name="StopMusicButton" Content="Stop" Click="StopMusicButton_Click" IsEnabled="False"/>
+              </StackPanel>
+
+              <TextBlock Text="Playback &amp; volume" FontSize="13" FontWeight="SemiBold" Margin="0,8,0,8"/>
+              <WrapPanel Orientation="Horizontal" Margin="0,0,0,13">
+                <Button x:Name="MusicPrevButton" Content="Prev" Click="MusicPrevButton_Click" Margin="0,0,8,8"/>
+                <Button x:Name="MusicPlayPauseButton" Content="Play / Pause" Click="MusicPlayPauseButton_Click"
+                        Style="{StaticResource PrimaryAccentButton}" Margin="0,0,8,8"/>
+                <Button x:Name="MusicNextButton" Content="Next" Click="MusicNextButton_Click" Margin="0,0,8,8"/>
+                <Button x:Name="MusicVolDownButton" Content="Vol -" Click="MusicVolDownButton_Click" Margin="0,0,8,8"/>
+                <Button x:Name="MusicVolUpButton" Content="Vol +" Click="MusicVolUpButton_Click" Margin="0,0,0,8"/>
+              </WrapPanel>
+
+              <CheckBox x:Name="MusicCaptureKeysCheckBox"
+                        Content="Forward laptop media keys (Play/Pause, Next, Prev) while Music Share is active"
+                        Checked="MusicCaptureKeysCheckBox_Changed"
+                        Unchecked="MusicCaptureKeysCheckBox_Changed"/>
+              <TextBlock Text="Tip: Enable USB debugging or connect via Wireless debugging on Control Phone tab if no device appears."
+                         Margin="0,10,0,0" FontSize="12" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap"/>
             </StackPanel>
           </Border>
         </StackPanel>
