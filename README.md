@@ -1,50 +1,49 @@
 # AShare
 
-Use your Android phone as a second screen for your Windows PC. You can also control your phone from your PC, share music, and move text and files between your devices.
+Use your Android phone as a second screen for your Windows PC. AShare can also help you control your phone, share music, and move text and files between the two devices.
 
-## Install AShare
+## Get AShare
 
-1. On your Windows PC, download and run **[AShare-Setup-1.0.0.exe](https://github.com/sanjan-github/AShare/releases/latest/download/AShare-Setup-1.0.0.exe)**.
-2. On your Android phone, download and install the **AShare APK** from the [latest release](https://github.com/sanjan-github/AShare/releases/latest).
-3. Open AShare on both devices.
+AShare is not currently available in Google Play. Download it from the project's [GitHub v1.0 release](https://github.com/sanjan-github/AShare/releases/tag/v1.0).
 
-Windows may ask for permission while installing the background service. The first time you use **Second Screen**, choose **Complete one-time setup** in AShare and approve Windows' prompt to install the virtual display driver. After setup, everyday launches do not need administrator approval. You do not need to install developer tools or run commands.
+- **Windows:** [Download the portable ZIP](https://github.com/sanjan-github/AShare/releases/download/v1.0/AShare-Windows-1.0.0-win-x64-portable.zip). Extract the ZIP, then open `AShare.Windows.exe` inside the extracted folder. The v1.0 release does not include a Windows setup installer. If Windows says the app needs .NET, install the [Microsoft .NET 10 Desktop Runtime for Windows x64](https://dotnet.microsoft.com/en-us/download/dotnet/10.0), then open AShare again.
+- **Android:** [Download `app-debug.apk`](https://github.com/sanjan-github/AShare/releases/download/v1.0/app-debug.apk), open the downloaded file, and follow Android's prompts to install it. Android may ask you to allow your browser or file manager to install apps. The v1.0 release APK is the debug build; the other APK on the release page is unsigned and cannot be installed directly.
 
-## Connect your devices
+## Recommended first setup: Wi-Fi Second Screen
 
-### Wi-Fi
+1. Open AShare on your PC and phone.
+2. Connect both devices to the same Wi-Fi network. If you do not have Wi-Fi, turn on the hotspot on either device and connect the other one to it.
+3. In AShare on Windows, choose **Second Screen**.
+4. On your phone, tap **Scan QR code** and scan the code shown on your PC.
+5. When Windows asks to complete AShare's one-time display setup, approve it. AShare needs this component to create an extra screen. After setup, you can use it without administrator approval.
 
-1. Connect your PC and phone to the same Wi-Fi network. You can use your home Wi-Fi, or turn on the hotspot on either device and connect the other device to it.
-2. In AShare on Windows, choose **Second Screen** and show the QR code.
-3. In AShare on Android, tap **Scan QR code** and scan the code on your PC.
+You do not need to change Android's developer settings for this Wi-Fi setup. Keep both devices on the same Wi-Fi or hotspot while connected.
 
-Keep both devices connected to that network while using AShare. Wi-Fi pairing does not require USB debugging.
+## Other ways to connect
 
-### USB
+- **USB:** Connect the phone with a USB data cable. AShare will guide you if USB debugging needs to be enabled. When Android asks whether to allow this PC, check that you initiated the connection and tap **Allow** on your phone.
+- **Control Phone over Wi-Fi:** This uses Android's **Wireless debugging** setting and takes extra setup. Use AShare's on-screen guide; only enable it on a trusted private network and turn it off before joining public Wi-Fi. AShare needs internet once to download the phone-control component.
 
-1. Connect your phone to the PC with a USB data cable.
-2. If Android asks whether to allow USB debugging, approve the prompt for your PC. If USB debugging is not enabled, AShare guides you to the Android setting.
-3. In AShare on Windows, choose the mode you want and connect to your phone.
+## What AShare can do
 
-## Choose what you want to do
-
-- **Second Screen:** Extend your Windows desktop onto your phone and use the phone's touchscreen. Choose USB or Wi-Fi.
-- **Control Phone:** Use your PC's mouse and keyboard on your phone, with screen mirroring or seamless cursor movement. Choose USB or Android Wireless debugging.
+- **Second Screen:** Extend your Windows desktop onto your phone and use its touchscreen.
+- **Control Phone:** Use your PC's mouse and keyboard on your phone, with optional screen mirroring.
 - **Music Share:** Play phone audio through your PC and control playback from Windows.
-- **Share:** Move text and files between your devices with clipboard sync and file sharing.
+- **Share:** Transfer files and copied text between your devices.
 
-For illustrated steps, controls, and troubleshooting, see the [Setup & User Guide](docs/SETUP.md).
+Files sent from Android to Windows are saved in `Downloads\AShare`. Files sent to Android are saved in the `AShare` folder under Downloads, Pictures, or Movies, depending on the file type. Transfers use the direct USB or local Wi-Fi connection between your devices; AShare does not send them through an AShare cloud service.
+
+For more help, see the [Setup & User Guide](docs/SETUP.md).
 
 ## Requirements
 
-- Windows 10 or 11, 64-bit.
+- Windows 10 or 11, 64-bit. The current Windows package needs the [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/en-us/download/dotnet/10.0) if it is not already installed.
 - Android 11 or later.
 - For Wi-Fi, both devices must be on the same Wi-Fi network or connected through one device's hotspot.
-- For USB, use a data-capable cable. Android may ask you to allow USB debugging.
 
 ## For developers
 
-The user installation steps above do not require these tools. To build AShare from source, install Android SDK Platform 36 and a Java 25 toolchain for Android, and the .NET 10 SDK for Windows.
+The steps above are for using AShare. To build from source, install Android SDK Platform 36 and a Java 25 toolchain for Android, and the .NET 10 SDK for Windows.
 
 <details>
 <summary>Build instructions</summary>
@@ -74,13 +73,11 @@ dotnet build .\windows\AShare.Windows.csproj
 dotnet run --project .\windows\AShare.Windows.csproj
 ```
 
-To publish the Windows package, portable ZIP, and checksums:
+To publish the Windows package and checksums:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\windows\installer\Build-AShareInstaller.ps1
 ```
-
-The installer executable is generated when Inno Setup 6 is available.
 
 </details>
 
