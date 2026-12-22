@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.IO;
+using System.Net.Sockets;
 using System.Runtime.InteropServices;
 
 namespace AShare.Windows;
@@ -164,6 +165,10 @@ internal sealed class WasapiAudioStreamer : IDisposable
         {
             // Normal shutdown.
         }
+        catch (Exception exception) when (exception is IOException or SocketException or ObjectDisposedException)
+        {
+            // Socket closed while audio was shutting down.
+        }
         catch (COMException)
         {
             // Audio endpoint changed or unavailable; stop audio without breaking video.
@@ -190,7 +195,7 @@ internal sealed class WasapiAudioStreamer : IDisposable
         }
     }
 
-    private static unsafe byte[] ConvertToPcm16(
+    private static unsafe byte[]? ConvertToPcm16(
         IntPtr dataPtr,
         int frames,
         int inChannels,
@@ -198,6 +203,11 @@ internal sealed class WasapiAudioStreamer : IDisposable
         int bitsPerSample,
         bool isFloat)
     {
+        if (!((isFloat && bitsPerSample == 32) || (!isFloat && bitsPerSample == 16)))
+        {
+            return null;
+        }
+
         var output = new byte[frames * outChannels * 2];
         fixed (byte* outPtr = output)
         {
@@ -263,7 +273,7 @@ internal sealed class WasapiAudioStreamer : IDisposable
         }
     }
 
-    [StructLayout(LayoutKind.Sequential)]
+    [StructLayout(LayoutKind.Sequential, Pack = 1)]
     private struct WAVEFORMATEX
     {
         public ushort wFormatTag;

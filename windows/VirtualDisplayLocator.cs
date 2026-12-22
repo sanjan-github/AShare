@@ -10,6 +10,11 @@ internal readonly record struct DisplayBounds(
     int Height,
     int RefreshRate);
 
+internal sealed class DisplayBoundsBox(DisplayBounds value)
+{
+    public DisplayBounds Value { get; } = value;
+}
+
 internal static class VirtualDisplayLocator
 {
     private const uint DisplayDeviceAttachedToDesktop = 0x00000001;
@@ -24,12 +29,10 @@ internal static class VirtualDisplayLocator
     private const uint SdcApply = 0x00000080;
 
     /// <summary>
-    /// Finds the active virtual display's physical bounds, or another non-primary display if present.
+    /// Finds the active virtual display's physical bounds.
     /// </summary>
     public static DisplayBounds? FindVirtualDisplay()
     {
-        DisplayBounds? fallbackSecondary = null;
-
         for (uint index = 0; ; index++)
         {
             var device = DISPLAY_DEVICE.Create();
@@ -39,6 +42,12 @@ internal static class VirtualDisplayLocator
             }
 
             if ((device.StateFlags & DisplayDeviceAttachedToDesktop) == 0)
+            {
+                continue;
+            }
+
+            if (!device.DeviceString.Contains("Virtual Display", StringComparison.OrdinalIgnoreCase) &&
+                !device.DeviceString.Contains("MttVDD", StringComparison.OrdinalIgnoreCase))
             {
                 continue;
             }
@@ -57,27 +66,16 @@ internal static class VirtualDisplayLocator
             }
 
             var fps = mode.dmDisplayFrequency is >= 15 and <= 120 ? mode.dmDisplayFrequency : 30;
-            var bounds = new DisplayBounds(
+            return new DisplayBounds(
                 device.DeviceName,
                 mode.dmPositionX,
                 mode.dmPositionY,
                 width,
                 height,
                 fps);
-
-            if (device.DeviceString.Contains("Virtual Display", StringComparison.OrdinalIgnoreCase) ||
-                device.DeviceString.Contains("MttVDD", StringComparison.OrdinalIgnoreCase))
-            {
-                return bounds;
-            }
-
-            if ((device.StateFlags & DisplayDevicePrimaryDevice) == 0 && fallbackSecondary is null)
-            {
-                fallbackSecondary = bounds;
-            }
         }
 
-        return fallbackSecondary;
+        return null;
     }
 
     /// <summary>
@@ -121,7 +119,7 @@ internal static class VirtualDisplayLocator
     }
 
     /// <summary>
-    /// Checks whether the virtual display adapter exists even if Windows has not extended onto it yet.
+    /// Checks whether the virtual display adapter is currently attached to the desktop.
     /// </summary>
     public static bool HasVirtualDisplayAdapterOutput()
     {
@@ -133,8 +131,9 @@ internal static class VirtualDisplayLocator
                 return false;
             }
 
-            if (device.DeviceString.Contains("Virtual Display", StringComparison.OrdinalIgnoreCase) ||
-                device.DeviceString.Contains("MttVDD", StringComparison.OrdinalIgnoreCase))
+            if ((device.StateFlags & DisplayDeviceAttachedToDesktop) != 0 &&
+                (device.DeviceString.Contains("Virtual Display", StringComparison.OrdinalIgnoreCase) ||
+                 device.DeviceString.Contains("MttVDD", StringComparison.OrdinalIgnoreCase)))
             {
                 return true;
             }

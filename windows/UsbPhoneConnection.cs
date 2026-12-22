@@ -30,7 +30,7 @@ internal sealed class UsbPhoneConnection
     private CancellationTokenSource? monitorCancellation;
     private H264ScreenStreamer? streamer;
     private WasapiAudioStreamer? audioStreamer;
-    private DisplayBounds? activeDisplay;
+    private volatile DisplayBoundsBox? activeDisplayBox;
     private byte audioRouteMode = 0;
     private string? deviceSerial;
     private int hostPort;
@@ -150,7 +150,7 @@ internal sealed class UsbPhoneConnection
             }
 
             await StopStreamerCoreAsync();
-            activeDisplay = display;
+            activeDisplayBox = new DisplayBoundsBox(display);
             audioRouteMode = audioMode;
 
             var newStreamer = new H264ScreenStreamer(
@@ -158,7 +158,7 @@ internal sealed class UsbPhoneConnection
                 SendFrameAsync,
                 updated =>
                 {
-                    activeDisplay = updated;
+                    activeDisplayBox = new DisplayBoundsBox(updated);
                     onModeChanged?.Invoke(updated);
                 });
             streamer = newStreamer;
@@ -213,7 +213,7 @@ internal sealed class UsbPhoneConnection
             await SendAudioRouteCoreAsync(audioMode, CancellationToken.None);
         }
 
-        if (audioMode != 1 && stream is not null && activeDisplay is not null)
+        if (audioMode != 1 && stream is not null && activeDisplayBox is not null)
         {
             var newAudio = new WasapiAudioStreamer(SendFrameAsync);
             audioStreamer = newAudio;
@@ -348,12 +348,12 @@ internal sealed class UsbPhoneConnection
                 {
                     await SendFrameAsync(FrameTypePong, [], cancellationToken);
                 }
-                else if (frameType == FrameTypeTouchEvent && payload is { Length: >= 9 } && activeDisplay is { } disp)
+                else if (frameType == FrameTypeTouchEvent && payload is { Length: >= 9 } && activeDisplayBox is { } dispBox)
                 {
                     var action = payload[0];
                     var nx = BinaryPrimitives.ReadSingleBigEndian(payload.AsSpan(1, 4));
                     var ny = BinaryPrimitives.ReadSingleBigEndian(payload.AsSpan(5, 4));
-                    WindowsInputInjector.InjectTouch(disp, action, nx, ny);
+                    WindowsInputInjector.InjectTouch(dispBox.Value, action, nx, ny);
                 }
                 else if (frameType == FrameTypeAudioRoute && payload is { Length: >= 1 })
                 {
@@ -432,7 +432,7 @@ internal sealed class UsbPhoneConnection
 
     private async Task StopStreamerCoreAsync()
     {
-        activeDisplay = null;
+        activeDisplayBox = null;
         var activeAudio = audioStreamer;
         audioStreamer = null;
         if (activeAudio is not null)
@@ -493,6 +493,10 @@ internal sealed class UsbPhoneConnection
 
             if (single[0] != (byte)'\r')
             {
+                if (bytes.Count >= 4096)
+                {
+                    throw new IOException("The phone sent an oversized handshake line.");
+                }
                 bytes.Add(single[0]);
             }
         }

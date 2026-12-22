@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using System.Diagnostics;
 using System.IO;
+using System.Net.Sockets;
 using System.Runtime.InteropServices;
 
 namespace AShare.Windows;
@@ -87,6 +88,10 @@ internal sealed class H264ScreenStreamer : IDisposable
         catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
             // Normal stop.
+        }
+        catch (Exception exception) when (exception is SocketException or ObjectDisposedException)
+        {
+            // Transport closed while video loop was shutting down.
         }
         catch (Exception exception) when (exception is IOException or COMException or InvalidOperationException)
         {
@@ -433,16 +438,23 @@ internal sealed class H264ScreenStreamer : IDisposable
         {
             ThrowIfFailed(MFStartup(MfVersion, MfStartupNoSocket), "MFStartup");
             mfStarted = true;
+            try
+            {
+                // Use the synchronous Microsoft H.264 MFT; hardware MFTs require async event-driven D3D11 loops.
+                transform = CreateSoftwareEncoder(width, height, fps);
 
-            // Use the synchronous Microsoft H.264 MFT; hardware MFTs require async event-driven D3D11 loops.
-            transform = CreateSoftwareEncoder(width, height, fps);
+                ThrowIfFailed(transform.GetOutputStreamInfo(0, out var streamInfo), "GetOutputStreamInfo");
+                providerAllocatesOutput = (streamInfo.dwFlags & MftOutputStreamProvidesSamples) != 0;
+                outputBufferCapacity = Math.Max((int)streamInfo.cbSize, width * height * 2);
 
-            ThrowIfFailed(transform.GetOutputStreamInfo(0, out var streamInfo), "GetOutputStreamInfo");
-            providerAllocatesOutput = (streamInfo.dwFlags & MftOutputStreamProvidesSamples) != 0;
-            outputBufferCapacity = Math.Max((int)streamInfo.cbSize, width * height * 2);
-
-            ThrowIfFailed(transform.ProcessMessage(MftMessageNotifyBeginStreaming, IntPtr.Zero), "BeginStreaming");
-            ThrowIfFailed(transform.ProcessMessage(MftMessageNotifyStartOfStream, IntPtr.Zero), "StartOfStream");
+                ThrowIfFailed(transform.ProcessMessage(MftMessageNotifyBeginStreaming, IntPtr.Zero), "BeginStreaming");
+                ThrowIfFailed(transform.ProcessMessage(MftMessageNotifyStartOfStream, IntPtr.Zero), "StartOfStream");
+            }
+            catch
+            {
+                Dispose();
+                throw;
+            }
         }
 
         private static IMFTransform CreateSoftwareEncoder(int width, int height, int fps)
@@ -523,27 +535,21 @@ internal sealed class H264ScreenStreamer : IDisposable
                     pEvents = null
                 };
 
-                var hr = transform.ProcessOutput(0, 1, ref outputData, out _);
-                if (hr == MfETransformStreamChange)
-                {
-                    if (outBuffer is not null) Marshal.ReleaseComObject(outBuffer);
-                    if (outSample is not null) Marshal.ReleaseComObject(outSample);
-                    if (outputData.pEvents is not null) Marshal.ReleaseComObject(outputData.pEvents);
-                    continue;
-                }
-
-                if (hr == MfENeedMoreInput)
-                {
-                    if (outBuffer is not null) Marshal.ReleaseComObject(outBuffer);
-                    if (outSample is not null) Marshal.ReleaseComObject(outSample);
-                    if (outputData.pEvents is not null) Marshal.ReleaseComObject(outputData.pEvents);
-                    break;
-                }
-
-                ThrowIfFailed(hr, "ProcessOutput");
-
                 try
                 {
+                    var hr = transform.ProcessOutput(0, 1, ref outputData, out _);
+                    if (hr == MfETransformStreamChange)
+                    {
+                        continue;
+                    }
+
+                    if (hr == MfENeedMoreInput)
+                    {
+                        break;
+                    }
+
+                    ThrowIfFailed(hr, "ProcessOutput");
+
                     if (outputData.pSample is not null)
                     {
                         ThrowIfFailed(outputData.pSample.ConvertToContiguousBuffer(out var contiguous), "ConvertToContiguousBuffer");

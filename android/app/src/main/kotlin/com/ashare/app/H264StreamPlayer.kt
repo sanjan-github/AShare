@@ -16,6 +16,9 @@ internal class H264StreamPlayer {
 
   fun onSurfaceAvailable(newSurface: Surface) {
     synchronized(lock) {
+      if (surface === newSurface && codec != null) {
+        return
+      }
       surface = newSurface
       if (width > 0 && height > 0) {
         startDecoderLocked()
@@ -69,6 +72,8 @@ internal class H264StreamPlayer {
           val outputIndex = activeCodec.dequeueOutputBuffer(info, 0L)
           if (outputIndex >= 0) {
             activeCodec.releaseOutputBuffer(outputIndex, true)
+          } else if (outputIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+            continue
           } else {
             break
           }

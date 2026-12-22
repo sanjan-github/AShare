@@ -52,3 +52,9 @@ For wireless sessions, Windows hosts a TLS 1.2/1.3 server on TCP port `39082` (`
 2. **QR Payload**: Windows displays a QR code containing `ashare://pair?ips=<ip1,ip2,...>&port=<port>&code=<6digits>&fp=<sha256FingerprintHex>`, alongside the 6-digit pairing code and candidate IPv4 addresses.
 3. **TLS Handshake**: Android connects over TLS, verifies the server certificate's SHA-256 fingerprint, and sends `HELLO ASHARE/1 <6digits>\n`.
 4. **Session**: Windows verifies the 6-digit code, replies `HELLO ASHARE/1\n` and `CONNECTED ASHARE/1\n`, sends `0x0E` (`SESSION_MODE`), and then both sides use the same binary frames (`0x01`–`0x0E`) as USB.
+
+## Phase 10: Reverse-ADB Share Channel (`Control Phone` / `Music Share`)
+
+When **Control Phone** or background ADB sharing is active without an open Second Screen session, Windows runs a local loopback receiver and configures `adb -s <serial> reverse tcp:39084 tcp:<localPort>`.
+
+- When Android receives **Share -> AShare** (`ACTION_SEND` / `ACTION_SEND_MULTIPLE`) or a user sends a file without an active session, Android connects to `127.0.0.1:39084`, performs the `HELLO ASHARE/1` -> `CONNECTED ASHARE/1` handshake, streams binary frames (`0x0A`–`0x0D`), sends `0x05` (`DISCONNECT`), and closes the connection.

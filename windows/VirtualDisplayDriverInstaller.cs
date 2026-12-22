@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Diagnostics;
 using System.IO.Compression;
 using System.IO;
@@ -44,24 +45,64 @@ internal sealed class VirtualDisplayDriverInstaller
 
     public async Task RestartDeviceIfNeededAsync(bool isAdministrator)
     {
-        var startInfo = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "pnputil.exe"))
+        var pnputil = Path.Combine(Environment.SystemDirectory, "pnputil.exe");
+        var enumInfo = new ProcessStartInfo(pnputil)
         {
-            UseShellExecute = !isAdministrator,
-            CreateNoWindow = isAdministrator,
-            WindowStyle = ProcessWindowStyle.Hidden
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true
         };
-        if (!isAdministrator)
+        enumInfo.ArgumentList.Add("/enum-devices");
+        enumInfo.ArgumentList.Add("/deviceid");
+        enumInfo.ArgumentList.Add("Root\\MttVDD");
+
+        var instanceIds = new List<string>();
+        using (var enumProc = Process.Start(enumInfo))
         {
-            startInfo.Verb = "runas";
+            if (enumProc is not null)
+            {
+                var enumOut = await enumProc.StandardOutput.ReadToEndAsync();
+                await enumProc.WaitForExitAsync();
+                foreach (Match match in Regex.Matches(enumOut, @"(?im)^\s*Instance ID:\s*(ROOT\\DISPLAY\\\S+)"))
+                {
+                    instanceIds.Add(match.Groups[1].Value.Trim());
+                }
+            }
+        }
+        if (instanceIds.Count == 0)
+        {
+            instanceIds.Add("ROOT\\DISPLAY\\0000");
         }
 
-        startInfo.ArgumentList.Add("/restart-device");
-        startInfo.ArgumentList.Add("ROOT\\DISPLAY\\0000");
-
-        using var process = Process.Start(startInfo);
-        if (process is not null)
+        foreach (var instanceId in instanceIds)
         {
-            await process.WaitForExitAsync();
+            var startInfo = new ProcessStartInfo(pnputil)
+            {
+                UseShellExecute = !isAdministrator,
+                CreateNoWindow = isAdministrator,
+                WindowStyle = ProcessWindowStyle.Hidden
+            };
+            if (!isAdministrator)
+            {
+                startInfo.Verb = "runas";
+            }
+
+            startInfo.ArgumentList.Add("/restart-device");
+            startInfo.ArgumentList.Add(instanceId);
+
+            try
+            {
+                using var process = Process.Start(startInfo);
+                if (process is not null)
+                {
+                    await process.WaitForExitAsync();
+                }
+            }
+            catch (Win32Exception exception) when (exception.NativeErrorCode == 1223)
+            {
+                throw new OperationCanceledException("Administrator approval was cancelled.", exception);
+            }
         }
     }
 
@@ -116,76 +157,101 @@ internal sealed class VirtualDisplayDriverInstaller
 
         var packageDirectory = Path.Combine(installRoot, Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(packageDirectory);
-        var archivePath = Path.Combine(packageDirectory, expectedName);
-        reportProgress("Downloading signed driver: 0%…");
-        using var downloadResponse = await client.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead);
-        downloadResponse.EnsureSuccessStatusCode();
-        var contentLength = downloadResponse.Content.Headers.ContentLength;
-        await using var source = await downloadResponse.Content.ReadAsStreamAsync();
-        string actualDigest;
+        try
         {
-            await using var destination = new FileStream(archivePath, FileMode.CreateNew, FileAccess.Write, FileShare.None);
-            using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-            var buffer = new byte[81920];
-            long totalRead = 0;
-            int bytesRead;
-            while ((bytesRead = await source.ReadAsync(buffer)) != 0)
+            var archivePath = Path.Combine(packageDirectory, expectedName);
+            reportProgress("Downloading signed driver: 0%…");
+            using var downloadResponse = await client.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead);
+            downloadResponse.EnsureSuccessStatusCode();
+            var contentLength = downloadResponse.Content.Headers.ContentLength;
+            await using var source = await downloadResponse.Content.ReadAsStreamAsync();
+            string actualDigest;
             {
-                await destination.WriteAsync(buffer.AsMemory(0, bytesRead));
-                hash.AppendData(buffer, 0, bytesRead);
-                totalRead += bytesRead;
-                reportProgress(contentLength is > 0
-                    ? $"Downloading signed driver: {Math.Min(100, totalRead * 100 / contentLength.Value)}%…"
-                    : $"Downloading signed driver: {totalRead / 1024} KB…");
+                await using var destination = new FileStream(archivePath, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+                using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+                var buffer = new byte[81920];
+                long totalRead = 0;
+                int bytesRead;
+                while ((bytesRead = await source.ReadAsync(buffer)) != 0)
+                {
+                    await destination.WriteAsync(buffer.AsMemory(0, bytesRead));
+                    hash.AppendData(buffer, 0, bytesRead);
+                    totalRead += bytesRead;
+                    reportProgress(contentLength is > 0
+                        ? $"Downloading signed driver: {Math.Min(100, totalRead * 100 / contentLength.Value)}%…"
+                        : $"Downloading signed driver: {totalRead / 1024} KB…");
+                }
+                await destination.FlushAsync();
+                actualDigest = Convert.ToHexString(hash.GetHashAndReset());
             }
-            await destination.FlushAsync();
-            actualDigest = Convert.ToHexString(hash.GetHashAndReset());
-        }
-        if (!actualDigest.Equals(digest["sha256:".Length..], StringComparison.OrdinalIgnoreCase))
-        {
-            throw new InvalidDataException("The downloaded driver package failed its SHA-256 check.");
-        }
+            if (!actualDigest.Equals(digest["sha256:".Length..], StringComparison.OrdinalIgnoreCase))
+            {
+                throw new InvalidDataException("The downloaded driver package failed its SHA-256 check.");
+            }
 
-        reportProgress("Checking package and preparing driver…");
-        ZipFile.ExtractToDirectory(archivePath, packageDirectory);
-        var infPath = Directory.EnumerateFiles(packageDirectory, "MttVDD.inf", SearchOption.AllDirectories).SingleOrDefault();
-        if (infPath is null)
-        {
-            throw new InvalidDataException("The signed driver package has no MttVDD.inf file.");
+            reportProgress("Checking package and preparing driver…");
+            ZipFile.ExtractToDirectory(archivePath, packageDirectory);
+            var infPath = Directory.EnumerateFiles(packageDirectory, "MttVDD.inf", SearchOption.AllDirectories).SingleOrDefault();
+            if (infPath is null)
+            {
+                throw new InvalidDataException("The signed driver package has no MttVDD.inf file.");
+            }
+
+            var scriptPath = Path.Combine(AppContext.BaseDirectory, "InstallVirtualDisplayDriver.ps1");
+            if (!File.Exists(scriptPath))
+            {
+                throw new FileNotFoundException("AShare driver setup file is missing.", scriptPath);
+            }
+
+            var powerShell = Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe");
+            var startInfo = new ProcessStartInfo(powerShell)
+            {
+                UseShellExecute = true,
+                Verb = "runas",
+                WindowStyle = ProcessWindowStyle.Hidden
+            };
+            startInfo.ArgumentList.Add("-NoProfile");
+            startInfo.ArgumentList.Add("-NonInteractive");
+            startInfo.ArgumentList.Add("-ExecutionPolicy");
+            startInfo.ArgumentList.Add("Bypass");
+            startInfo.ArgumentList.Add("-File");
+            startInfo.ArgumentList.Add(scriptPath);
+            startInfo.ArgumentList.Add("-InfPath");
+            startInfo.ArgumentList.Add(infPath);
+            var logPath = Path.Combine(packageDirectory, "setup.log");
+            startInfo.ArgumentList.Add("-LogPath");
+            startInfo.ArgumentList.Add(logPath);
+
+            reportProgress("Installing driver. Approve Windows administrator prompt…");
+            try
+            {
+                using var installer = Process.Start(startInfo)
+                    ?? throw new InvalidOperationException("Windows could not start AShare driver setup.");
+                await installer.WaitForExitAsync();
+                if (installer.ExitCode != 0)
+                {
+                    var details = File.Exists(logPath) ? await File.ReadAllTextAsync(logPath) : "No setup log was created.";
+                    throw new InvalidOperationException($"Windows driver setup failed with exit code {installer.ExitCode}. {details.Trim()}");
+                }
+            }
+            catch (Win32Exception exception) when (exception.NativeErrorCode == 1223)
+            {
+                throw new OperationCanceledException("Administrator approval was cancelled.", exception);
+            }
         }
-
-        var scriptPath = Path.Combine(AppContext.BaseDirectory, "InstallVirtualDisplayDriver.ps1");
-        if (!File.Exists(scriptPath))
+        finally
         {
-            throw new FileNotFoundException("AShare driver setup file is missing.", scriptPath);
-        }
-
-        var startInfo = new ProcessStartInfo("powershell.exe")
-        {
-            UseShellExecute = true,
-            Verb = "runas",
-            WindowStyle = ProcessWindowStyle.Hidden
-        };
-        startInfo.ArgumentList.Add("-NoProfile");
-        startInfo.ArgumentList.Add("-NonInteractive");
-        startInfo.ArgumentList.Add("-ExecutionPolicy");
-        startInfo.ArgumentList.Add("Bypass");
-        startInfo.ArgumentList.Add("-File");
-        startInfo.ArgumentList.Add(scriptPath);
-        startInfo.ArgumentList.Add("-InfPath");
-        startInfo.ArgumentList.Add(infPath);
-        var logPath = Path.Combine(packageDirectory, "setup.log");
-        startInfo.ArgumentList.Add("-LogPath");
-        startInfo.ArgumentList.Add(logPath);
-
-        reportProgress("Installing driver. Approve Windows administrator prompt…");
-        using var installer = Process.Start(startInfo)
-            ?? throw new InvalidOperationException("Windows could not start AShare driver setup.");
-        await installer.WaitForExitAsync();
-        if (installer.ExitCode != 0)
-        {
-            var details = File.Exists(logPath) ? await File.ReadAllTextAsync(logPath) : "No setup log was created.";
-            throw new InvalidOperationException($"Windows driver setup failed with exit code {installer.ExitCode}. {details.Trim()}");
+            try
+            {
+                if (Directory.Exists(packageDirectory))
+                {
+                    Directory.Delete(packageDirectory, recursive: true);
+                }
+            }
+            catch
+            {
+                // Ignore temp cleanup failure if Explorer or AV still holds a file lock.
+            }
         }
     }
 }

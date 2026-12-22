@@ -111,7 +111,7 @@ internal static class AdbClient
             }
 
             var state = parts[1];
-            var isWireless = serial.Contains(':');
+            var isWireless = serial.Contains(':') || serial.Contains("._adb", StringComparison.OrdinalIgnoreCase);
             var model = string.Empty;
             for (var i = 2; i < parts.Length; i++)
             {

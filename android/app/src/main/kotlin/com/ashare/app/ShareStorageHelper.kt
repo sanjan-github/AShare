@@ -39,6 +39,7 @@ internal class ShareStorageHelper {
     var receivedBytes: Long = 0L
   )
 
+  private val incomingLock = Any()
   private val incomingTransfers = ConcurrentHashMap<Int, IncomingState>()
 
   fun beginIncomingFile(
@@ -47,7 +48,7 @@ internal class ShareStorageHelper {
     expectedSize: Long,
     rawName: String,
     rawMime: String
-  ): String? {
+  ): String? = synchronized(incomingLock) {
     if (incomingTransfers.size >= MAX_CONCURRENT_INCOMING || expectedSize < 0) {
       return null
     }
@@ -85,49 +86,54 @@ internal class ShareStorageHelper {
     return safeName
   }
 
-  fun writeIncomingChunk(transferId: Int, payload: ByteArray, offset: Int, length: Int): Pair<Long, Long>? {
-    val state = incomingTransfers[transferId] ?: return null
-    if (length > 0) {
-      try {
-        state.outputStream.write(payload, offset, length)
-        state.receivedBytes += length
-      } catch (_: IOException) {
-        return null
+  fun writeIncomingChunk(transferId: Int, payload: ByteArray, offset: Int, length: Int): Pair<Long, Long>? =
+    synchronized(incomingLock) {
+      val state = incomingTransfers[transferId] ?: return@synchronized null
+      if (length > 0) {
+        if (state.receivedBytes + length > state.expectedSize) {
+          return@synchronized null
+        }
+        try {
+          state.outputStream.write(payload, offset, length)
+          state.receivedBytes += length
+        } catch (_: IOException) {
+          return@synchronized null
+        }
       }
-    }
-    return state.receivedBytes to state.expectedSize
-  }
-
-  fun finishIncomingFile(context: Context, transferId: Int, status: Int): ReceivedPhoneFile? {
-    val state = incomingTransfers.remove(transferId) ?: return null
-    val resolver = context.contentResolver
-    try {
-      state.outputStream.flush()
-      state.outputStream.close()
-    } catch (_: IOException) {
-      runCatching { resolver.delete(state.uri, null, null) }
-      return null
+      state.receivedBytes to state.expectedSize
     }
 
-    if (status != 0) {
-      runCatching { resolver.delete(state.uri, null, null) }
-      return null
+  fun finishIncomingFile(context: Context, transferId: Int, status: Int): ReceivedPhoneFile? =
+    synchronized(incomingLock) {
+      val state = incomingTransfers.remove(transferId) ?: return@synchronized null
+      val resolver = context.contentResolver
+      try {
+        state.outputStream.flush()
+        state.outputStream.close()
+      } catch (_: IOException) {
+        runCatching { resolver.delete(state.uri, null, null) }
+        return@synchronized null
+      }
+
+      if (status != 0) {
+        runCatching { resolver.delete(state.uri, null, null) }
+        return@synchronized null
+      }
+
+      val clearPending = ContentValues().apply {
+        put(MediaStore.MediaColumns.IS_PENDING, 0)
+      }
+      runCatching { resolver.update(state.uri, clearPending, null, null) }
+      ReceivedPhoneFile(
+        fileName = state.fileName,
+        uri = state.uri,
+        sizeBytes = state.receivedBytes,
+        mimeType = state.mimeType,
+        folderLabel = state.folderLabel
+      )
     }
 
-    val clearPending = ContentValues().apply {
-      put(MediaStore.MediaColumns.IS_PENDING, 0)
-    }
-    runCatching { resolver.update(state.uri, clearPending, null, null) }
-    return ReceivedPhoneFile(
-      fileName = state.fileName,
-      uri = state.uri,
-      sizeBytes = state.receivedBytes,
-      mimeType = state.mimeType,
-      folderLabel = state.folderLabel
-    )
-  }
-
-  fun abortAllIncoming(context: Context) {
+  fun abortAllIncoming(context: Context) = synchronized(incomingLock) {
     val resolver = context.contentResolver
     for (transferId in incomingTransfers.keys.toList()) {
       val state = incomingTransfers.remove(transferId) ?: continue
@@ -141,15 +147,17 @@ internal class ShareStorageHelper {
     var displayName: String? = null
     var sizeBytes = -1L
 
-    resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { cursor ->
-      if (cursor.moveToFirst()) {
-        val nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-        if (nameIndex >= 0 && !cursor.isNull(nameIndex)) {
-          displayName = cursor.getString(nameIndex)
-        }
-        val sizeIndex = cursor.getColumnIndex(OpenableColumns.SIZE)
-        if (sizeIndex >= 0 && !cursor.isNull(sizeIndex)) {
-          sizeBytes = cursor.getLong(sizeIndex)
+    runCatching {
+      resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { cursor ->
+        if (cursor.moveToFirst()) {
+          val nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+          if (nameIndex >= 0 && !cursor.isNull(nameIndex)) {
+            displayName = cursor.getString(nameIndex)
+          }
+          val sizeIndex = cursor.getColumnIndex(OpenableColumns.SIZE)
+          if (sizeIndex >= 0 && !cursor.isNull(sizeIndex)) {
+            sizeBytes = cursor.getLong(sizeIndex)
+          }
         }
       }
     }
@@ -166,7 +174,7 @@ internal class ShareStorageHelper {
     }
 
     val safeName = sanitizeFileName(displayName ?: uri.lastPathSegment)
-    val rawMime = resolver.getType(uri).orEmpty()
+    val rawMime = runCatching { resolver.getType(uri) }.getOrNull().orEmpty()
     val mime = resolveMimeType(safeName, rawMime)
     return OutgoingShareFile(
       uri = uri,

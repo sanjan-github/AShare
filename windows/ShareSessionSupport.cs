@@ -472,7 +472,17 @@ internal sealed class ShareTransferCoordinator
             return;
         }
 
-        var stream = new FileStream(tempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None, ShareProtocol.FileChunkSize);
+        FileStream stream;
+        try
+        {
+            stream = new FileStream(tempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None, ShareProtocol.FileChunkSize);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            onShareError?.Invoke($"Could not prepare file {safeName}: {exception.Message}");
+            return;
+        }
+
         var state = new IncomingTransferState(transferId, safeName, fileSize, tempPath, stream);
         if (!incomingTransfers.TryAdd(transferId, state))
         {
@@ -503,8 +513,30 @@ internal sealed class ShareTransferCoordinator
         var dataLen = payload.Length - 4;
         if (dataLen > 0)
         {
-            state.Stream.Write(payload, 4, dataLen);
-            state.ReceivedBytes += dataLen;
+            if (state.ReceivedBytes + dataLen > state.ExpectedSize)
+            {
+                if (incomingTransfers.TryRemove(transferId, out _))
+                {
+                    CleanupIncomingState(state);
+                }
+                onShareError?.Invoke($"Cancelled {state.FileName}: received more bytes than declared.");
+                return;
+            }
+
+            try
+            {
+                state.Stream.Write(payload, 4, dataLen);
+                state.ReceivedBytes += dataLen;
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                if (incomingTransfers.TryRemove(transferId, out _))
+                {
+                    CleanupIncomingState(state);
+                }
+                onShareError?.Invoke($"Could not write {state.FileName}: {exception.Message}");
+                return;
+            }
         }
 
         onProgress?.Invoke(new ShareTransferProgress(
@@ -664,7 +696,7 @@ internal sealed class ShareTransferCoordinator
             var remotePath = $"/sdcard/Download/AShare/{safeName}";
             onProgress?.Invoke(new ShareTransferProgress("Sending", safeName, 0, info.Length, false));
 
-            await AdbClient.RunAdbAsync("-s", serial, "push", path, remotePath);
+            await AdbClient.RunAdbAsync(TimeSpan.FromMinutes(10), "-s", serial, "push", path, remotePath);
             try
             {
                 await AdbClient.RunAdbAsync(
@@ -800,20 +832,22 @@ internal sealed class ReverseShareReceiver
 
     private async Task HandleClientAsync(TcpClient client, CancellationToken token)
     {
+        using var handshakeTimeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+        handshakeTimeout.CancelAfter(TimeSpan.FromSeconds(10));
         using (client)
         await using (var stream = client.GetStream())
         {
             try
             {
-                var line = await ReadLineUtf8Async(stream, token);
+                var line = await ReadLineUtf8Async(stream, handshakeTimeout.Token);
                 if (line != Hello)
                 {
                     return;
                 }
 
                 var reply = Encoding.UTF8.GetBytes($"{Hello}\n{Connected}\n");
-                await stream.WriteAsync(reply, token);
-                await stream.FlushAsync(token);
+                await stream.WriteAsync(reply, handshakeTimeout.Token);
+                await stream.FlushAsync(handshakeTimeout.Token);
 
                 var header = new byte[5];
                 while (!token.IsCancellationRequested)
@@ -874,7 +908,11 @@ internal sealed class ReverseShareReceiver
                 return bytes.Count == 0 ? null : Encoding.UTF8.GetString(bytes.ToArray());
             }
             if (single[0] == (byte)'\n') break;
-            if (single[0] != (byte)'\r') bytes.Add(single[0]);
+            if (single[0] != (byte)'\r')
+            {
+                if (bytes.Count >= 4096) throw new IOException("Handshake line too long.");
+                bytes.Add(single[0]);
+            }
         }
         return Encoding.UTF8.GetString(bytes.ToArray());
     }

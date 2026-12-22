@@ -857,6 +857,11 @@ public partial class MainWindow : Window
         catch (Exception exception) when (exception is IOException or InvalidOperationException or TimeoutException or
                                              OperationCanceledException or SocketException or Win32Exception)
         {
+            if (connected)
+            {
+                connected = false;
+                try { await phoneConnection.DisconnectAsync(); } catch { }
+            }
             var msg = exception is SocketException
                 ? "Could not reach AShare on the phone. Open AShare on your phone and keep it on screen."
                 : exception.Message;
@@ -1245,7 +1250,7 @@ public partial class MainWindow : Window
         }
         catch (Exception exception) when (exception is IOException or InvalidDataException or PlatformNotSupportedException or
                                              UnauthorizedAccessException or HttpRequestException or TaskCanceledException or
-                                             Win32Exception or InvalidOperationException or ArgumentException)
+                                             TimeoutException or Win32Exception or InvalidOperationException or ArgumentException)
         {
             SetMusicUiRunning(false);
             MusicStatus.Text = exception.Message;
@@ -1486,7 +1491,7 @@ public partial class MainWindow : Window
                 UpdateClipboardPreview(text, "Sent to phone");
             }
         }
-        catch (Exception exception) when (exception is IOException or InvalidOperationException or SocketException)
+        catch (Exception exception) when (exception is IOException or InvalidOperationException or SocketException or TimeoutException or Win32Exception)
         {
             if (showErrors)
             {
@@ -1807,7 +1812,7 @@ public partial class MainWindow : Window
             ShareTransferStatus.Text = "File send cancelled.";
             ShareTransferProgress.Visibility = Visibility.Collapsed;
         }
-        catch (Exception exception) when (exception is IOException or InvalidOperationException or SocketException)
+        catch (Exception exception) when (exception is IOException or InvalidOperationException or SocketException or TimeoutException or Win32Exception)
         {
             ShareTransferStatus.Visibility = Visibility.Visible;
             ShareTransferStatus.Text = $"Could not send files: {exception.Message}";
@@ -1967,7 +1972,7 @@ public partial class MainWindow : Window
         }
         catch (Exception exception) when (exception is IOException or InvalidDataException or PlatformNotSupportedException or
                                              UnauthorizedAccessException or HttpRequestException or TaskCanceledException or
-                                             Win32Exception or InvalidOperationException or ArgumentException)
+                                             TimeoutException or Win32Exception or InvalidOperationException or ArgumentException)
         {
             await reverseShareReceiver.StopAsync();
             activeControlSerial = null;
@@ -2380,21 +2385,27 @@ public partial class MainWindow : Window
         }
 
         e.Cancel = true;
-        SystemEvents.UserPreferenceChanged -= SystemEvents_UserPreferenceChanged;
-        shareTransferCts?.Cancel();
-        extendedDropDock.Hide();
-        UnregisterMediaHotkeys();
-        UnregisterClipboardListener();
-        windowHwndSource?.RemoveHook(WindowHotKeyHook);
-        await scrcpyController.StopAsync();
-        await seamlessBridge.StopAsync();
-        await reverseShareReceiver.StopAsync();
-        await musicController.StopAsync();
-        await phoneConnection.DisconnectAsync();
-        await wifiHost.StopHostingAsync();
-        await Task.WhenAny(TurnVirtualScreenOffSafelyAsync(), Task.Delay(6000));
-        closeAfterCleanup = true;
-        _ = Dispatcher.BeginInvoke(Close);
+        try
+        {
+            SystemEvents.UserPreferenceChanged -= SystemEvents_UserPreferenceChanged;
+            shareTransferCts?.Cancel();
+            extendedDropDock.Hide();
+            UnregisterMediaHotkeys();
+            UnregisterClipboardListener();
+            windowHwndSource?.RemoveHook(WindowHotKeyHook);
+            try { await scrcpyController.StopAsync(); } catch { }
+            try { await seamlessBridge.StopAsync(); } catch { }
+            try { await reverseShareReceiver.StopAsync(); } catch { }
+            try { await musicController.StopAsync(); } catch { }
+            try { await phoneConnection.DisconnectAsync(); } catch { }
+            try { await wifiHost.StopHostingAsync(); } catch { }
+            await Task.WhenAny(TurnVirtualScreenOffSafelyAsync(), Task.Delay(6000));
+        }
+        finally
+        {
+            closeAfterCleanup = true;
+            _ = Dispatcher.BeginInvoke(Close);
+        }
     }
 
     private static bool IsAdministrator()

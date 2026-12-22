@@ -13,39 +13,43 @@ internal class AudioStreamPlayer {
   private var worker: Thread? = null
   @Volatile private var running = false
 
+  private val configLock = Any()
+
   fun configure(sampleRate: Int, channels: Int, bitsPerSample: Int) {
-    if (sampleRate <= 0 || channels !in 1..2 || bitsPerSample != 16) return
+    synchronized(configLock) {
+      if (sampleRate <= 0 || channels !in 1..2 || bitsPerSample != 16) return
 
-    reset()
-    val channelMask = if (channels == 1) AudioFormat.CHANNEL_OUT_MONO else AudioFormat.CHANNEL_OUT_STEREO
-    val minBytes = AudioTrack.getMinBufferSize(sampleRate, channelMask, AudioFormat.ENCODING_PCM_16BIT)
-    if (minBytes <= 0) return
+      reset()
+      val channelMask = if (channels == 1) AudioFormat.CHANNEL_OUT_MONO else AudioFormat.CHANNEL_OUT_STEREO
+      val minBytes = AudioTrack.getMinBufferSize(sampleRate, channelMask, AudioFormat.ENCODING_PCM_16BIT)
+      if (minBytes <= 0) return
 
-    val bufferBytes = maxOf(minBytes * 2, sampleRate * channels * 2 / 25) // ~40 ms buffer
-    val audioTrack = AudioTrack.Builder()
-      .setAudioAttributes(
-        AudioAttributes.Builder()
-          .setUsage(AudioAttributes.USAGE_MEDIA)
-          .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-          .build()
-      )
-      .setAudioFormat(
-        AudioFormat.Builder()
-          .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-          .setSampleRate(sampleRate)
-          .setChannelMask(channelMask)
-          .build()
-      )
-      .setTransferMode(AudioTrack.MODE_STREAM)
-      .setBufferSizeInBytes(bufferBytes)
-      .setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
-      .build()
+      val bufferBytes = maxOf(minBytes * 2, sampleRate * channels * 2 / 25) // ~40 ms buffer
+      val audioTrack = AudioTrack.Builder()
+        .setAudioAttributes(
+          AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_MEDIA)
+            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+            .build()
+        )
+        .setAudioFormat(
+          AudioFormat.Builder()
+            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+            .setSampleRate(sampleRate)
+            .setChannelMask(channelMask)
+            .build()
+        )
+        .setTransferMode(AudioTrack.MODE_STREAM)
+        .setBufferSizeInBytes(bufferBytes)
+        .setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
+        .build()
 
-    synchronized(lock) {
-      track = audioTrack
-      running = true
-      audioTrack.play()
-      worker = Thread(::drainLoop, "AShareAudio").apply { start() }
+      synchronized(lock) {
+        track = audioTrack
+        running = true
+        audioTrack.play()
+        worker = Thread(::drainLoop, "AShareAudio").apply { start() }
+      }
     }
   }
 
@@ -76,7 +80,12 @@ internal class AudioStreamPlayer {
       } catch (_: IllegalStateException) {
         // Ignore if already stopped.
       }
-      activeTrack.release()
+    }
+    if (activeWorker != null && Thread.currentThread() !== activeWorker) {
+      runCatching { activeWorker.join(300) }
+    }
+    if (activeTrack != null) {
+      runCatching { activeTrack.release() }
     }
   }
 

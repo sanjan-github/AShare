@@ -1,6 +1,8 @@
 # Local build tools and caches
 .dotnet/
 .dotnet-home/
+.dotnet-cli-home/
+.dotnet-state/
 .dotnet-install.ps1
 android/.gradle-cache/
 android/.gradle-user-home/

@@ -79,16 +79,23 @@ internal sealed class AShareServiceClient
             "Service");
         var targetExe = Path.Combine(targetDir, "AShare.Service.exe");
 
+        var escapedSourceDir = sourceDir.Replace("'", "''");
+        var escapedTargetDir = targetDir.Replace("'", "''");
+        var escapedTargetExe = targetExe.Replace("'", "''");
+
         reportStatus("Finishing one-time Windows service setup…");
         var script =
             $"$ErrorActionPreference='Stop'; " +
-            $"if (Get-Service -Name '{ServiceName}' -ErrorAction SilentlyContinue) {{ Stop-Service -Name '{ServiceName}' -Force -ErrorAction SilentlyContinue; Start-Sleep -Milliseconds 400 }}; " +
-            $"New-Item -ItemType Directory -Force -Path '{targetDir}' | Out-Null; " +
-            $"Copy-Item -Path '{sourceDir}\\*' -Destination '{targetDir}' -Recurse -Force; " +
+            $"if (Get-Service -Name '{ServiceName}' -ErrorAction SilentlyContinue) {{ " +
+            $"Stop-Service -Name '{ServiceName}' -Force -ErrorAction SilentlyContinue; " +
+            $"for ($i=0; $i -lt 30; $i++) {{ if ((Get-Service -Name '{ServiceName}').Status -eq 'Stopped') {{ break }}; Start-Sleep -Milliseconds 200 }} }}; " +
+            $"New-Item -ItemType Directory -Force -Path '{escapedTargetDir}' | Out-Null; " +
+            $"Copy-Item -Path '{escapedSourceDir}\\*' -Destination '{escapedTargetDir}' -Recurse -Force; " +
             $"if (-not (Get-Service -Name '{ServiceName}' -ErrorAction SilentlyContinue)) {{ " +
-            $"& sc.exe create '{ServiceName}' binPath= '\"{targetExe}\"' start= auto DisplayName= 'AShare Display Service' | Out-Null; " +
+            $"& sc.exe create '{ServiceName}' binPath= '\"{escapedTargetExe}\"' start= auto DisplayName= 'AShare Display Service' | Out-Null; " +
             $"if ($LASTEXITCODE -ne 0) {{ throw 'Could not register AShare background service.' }} }} else {{ " +
-            $"& sc.exe config '{ServiceName}' binPath= '\"{targetExe}\"' start= auto | Out-Null }}; " +
+            $"& sc.exe config '{ServiceName}' binPath= '\"{escapedTargetExe}\"' start= auto | Out-Null; " +
+            $"if ($LASTEXITCODE -ne 0) {{ throw 'Could not update AShare background service.' }} }}; " +
             $"Start-Service -Name '{ServiceName}'";
 
         var powerShell = Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe");

@@ -92,14 +92,20 @@ internal sealed class ScrcpyController
             {
                 if (args.Data is not null)
                 {
-                    lock (outputLock) stdoutBuilder.AppendLine(args.Data);
+                    lock (outputLock)
+                    {
+                        if (stdoutBuilder.Length < 32768) stdoutBuilder.AppendLine(args.Data);
+                    }
                 }
             };
             process.ErrorDataReceived += (_, args) =>
             {
                 if (args.Data is not null)
                 {
-                    lock (outputLock) stderrBuilder.AppendLine(args.Data);
+                    lock (outputLock)
+                    {
+                        if (stderrBuilder.Length < 32768) stderrBuilder.AppendLine(args.Data);
+                    }
                 }
             };
 
@@ -219,6 +225,8 @@ internal sealed class ScrcpyController
                         if (!process.HasExited)
                         {
                             process.Kill(entireProcessTree: true);
+                            using var exitCts = new CancellationTokenSource(500);
+                            try { await process.WaitForExitAsync(exitCts.Token); } catch { }
                         }
                     }
                 }

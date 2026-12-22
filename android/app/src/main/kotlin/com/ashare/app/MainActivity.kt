@@ -53,6 +53,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -149,7 +150,7 @@ class MainActivity : ComponentActivity() {
   private val notificationPermissionLauncher =
     registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
       if (granted && sessionSocket != null) {
-        SessionNotification.show(this, activeTransport, audioMode)
+        SessionNotification.show(this, activeTransport, audioMode, shareOnlySession)
       }
     }
 
@@ -228,7 +229,7 @@ class MainActivity : ComponentActivity() {
 
       AShareTheme(themeMode = themeMode, isStreaming = isStreaming) {
         if (isStreaming) {
-          var viewSize = IntSize(1, 1)
+          var viewSize by remember { mutableStateOf(IntSize(1, 1)) }
           Box(
             modifier = Modifier.fillMaxSize().background(Color.Black),
             contentAlignment = Alignment.Center
@@ -894,15 +895,17 @@ class MainActivity : ComponentActivity() {
     if (port.isNotEmpty()) {
       selectedHostPort = port
     }
-    if (fp.isNotEmpty()) {
+    if (WifiClient.isValidFingerprint(fp)) {
       selectedFingerprint = fp
     }
     if (code.length == 6) {
       pairingCode = code
     }
 
-    if (ips.isNotEmpty() && code.length == 6 && !wifiConnected && !wifiConnecting) {
+    if (ips.isNotEmpty() && code.length == 6 && WifiClient.isValidFingerprint(fp) && !wifiConnected && !wifiConnecting) {
       connectOverWifi()
+    } else if (ips.isNotEmpty() && code.length == 6 && !WifiClient.isValidFingerprint(fp)) {
+      wifiStatus = "That pairing link does not contain a valid certificate fingerprint. Re-scan the QR code."
     }
   }
 
@@ -1027,8 +1030,11 @@ class MainActivity : ComponentActivity() {
           }
         }
 
+        var activeTlsSocket: javax.net.ssl.SSLSocket? = null
+        var pairingRejected = false
         try {
           val tlsSocket = connectedSocket ?: throw (lastError ?: IOException("Could not reach Windows."))
+          activeTlsSocket = tlsSocket
           closeExistingSessionBeforeSwitch()
           sessionSocket = tlsSocket
           val input = tlsSocket.getInputStream()
@@ -1037,6 +1043,7 @@ class MainActivity : ComponentActivity() {
           output.flush()
 
           if (readLineUtf8(input) != HELLO || readLineUtf8(input) != CONNECTED) {
+            pairingRejected = true
             throw IOException("Windows rejected the pairing code.")
           }
 
@@ -1047,7 +1054,13 @@ class MainActivity : ComponentActivity() {
             wifiStatus = "Connected to Windows ($connectedIp)."
           }
 
-          runBinarySessionLoop(tlsSocket, input, output, "Wi-Fi")
+          val endedByRemote = runBinarySessionLoop(tlsSocket, input, output, "Wi-Fi")
+          if (endedByRemote) {
+            wifiDisconnectRequested = true
+            runOnUiThread {
+              wifiStatus = "Disconnected from Windows."
+            }
+          }
           if (wifiDisconnectRequested || stopping) break
 
           runOnUiThread {
@@ -1056,6 +1069,18 @@ class MainActivity : ComponentActivity() {
             wifiStatus = "Wi-Fi connection lost. Reconnecting…"
           }
         } catch (exception: Exception) {
+          if (activeTlsSocket != null) {
+            if (sessionSocket === activeTlsSocket) sessionSocket = null
+            runCatching { activeTlsSocket.close() }
+          }
+          if (pairingRejected) {
+            runOnUiThread {
+              wifiConnecting = false
+              wifiConnected = false
+              wifiStatus = exception.message ?: "Windows rejected the pairing code."
+            }
+            break
+          }
           if (wifiDisconnectRequested || stopping) break
           attempt++
           if (attempt >= 5) {
@@ -1186,22 +1211,21 @@ class MainActivity : ComponentActivity() {
 
   private fun disconnectActiveSession() {
     wifiDisconnectRequested = true
-    runCatching {
-      val output = sessionOutput
-      if (output != null) {
-        synchronized(sessionWriteLock) {
-          output.writeByte(FRAME_TYPE_DISCONNECT)
-          output.writeInt(0)
-          output.flush()
+    val socketToClose = sessionSocket
+    SessionNotification.dismiss(this)
+    sendExecutor.execute {
+      runCatching {
+        val output = sessionOutput
+        if (output != null) {
+          synchronized(sessionWriteLock) {
+            output.writeByte(FRAME_TYPE_DISCONNECT)
+            output.writeInt(0)
+            output.flush()
+          }
         }
       }
+      runCatching { socketToClose?.close() }
     }
-    try {
-      sessionSocket?.close()
-    } catch (_: IOException) {
-      // Ignore close error.
-    }
-    SessionNotification.dismiss(this)
   }
 
   private fun sendTouch(action: Int, normX: Float, normY: Float) {
@@ -1393,6 +1417,7 @@ class MainActivity : ComponentActivity() {
     return try {
       Socket().use { socket ->
         socket.connect(InetSocketAddress("127.0.0.1", REVERSE_SHARE_PORT), 900)
+        socket.soTimeout = 5000
         socket.tcpNoDelay = true
         val input = socket.getInputStream()
         val output = DataOutputStream(socket.getOutputStream())
@@ -1401,6 +1426,7 @@ class MainActivity : ComponentActivity() {
         if (readLineUtf8(input) != HELLO || readLineUtf8(input) != CONNECTED) {
           return false
         }
+        socket.soTimeout = 0
         output.writeByte(frameType)
         output.writeInt(payload.size)
         if (payload.isNotEmpty()) output.write(payload)
@@ -1418,6 +1444,7 @@ class MainActivity : ComponentActivity() {
     return try {
       Socket().use { socket ->
         socket.connect(InetSocketAddress("127.0.0.1", REVERSE_SHARE_PORT), 900)
+        socket.soTimeout = 5000
         socket.tcpNoDelay = true
         val input = socket.getInputStream()
         val output = DataOutputStream(socket.getOutputStream())
@@ -1426,6 +1453,7 @@ class MainActivity : ComponentActivity() {
         if (readLineUtf8(input) != HELLO || readLineUtf8(input) != CONNECTED) {
           return false
         }
+        socket.soTimeout = 0
 
         sendUrisToOutput(uris, output) { frameType, payload, len ->
           output.writeByte(frameType)
@@ -1496,6 +1524,10 @@ class MainActivity : ComponentActivity() {
             }
           }
         }
+        if (stopping) {
+          endStatus = 1
+          throw IOException("App closed before transfer finished.")
+        }
         runOnUiThread {
           shareTransferProgress = null
           shareTransferLabel = ""
@@ -1527,7 +1559,7 @@ class MainActivity : ComponentActivity() {
     }
   }
 
-  private fun runBinarySessionLoop(socket: Socket, input: InputStream, output: DataOutputStream, transport: String) {
+  private fun runBinarySessionLoop(socket: Socket, input: InputStream, output: DataOutputStream, transport: String): Boolean {
     activeTransport = transport
     shareOnlySession = false
     sessionOutput = output
@@ -1561,7 +1593,7 @@ class MainActivity : ComponentActivity() {
         val frameType = dataInput.readByte().toInt() and 0xFF
         val payloadLength = dataInput.readInt()
         if (payloadLength < 0 || payloadLength > MAX_FRAME_BYTES) {
-          return
+          return false
         }
 
         val payload = ByteArray(payloadLength)
@@ -1707,25 +1739,29 @@ class MainActivity : ComponentActivity() {
             }
           }
           FRAME_TYPE_PONG -> Unit
-          FRAME_TYPE_DISCONNECT -> return
+          FRAME_TYPE_DISCONNECT -> return true
         }
       }
+      return false
     } catch (_: EOFException) {
-      // Session closed cleanly.
+      return false
     } finally {
       pingScheduler?.shutdownNow()
-      sessionOutput = null
-      shareOnlySession = false
-      shareStorage.abortAllIncoming(this)
-      SessionNotification.dismiss(this)
-      audioPlayer.reset()
-      player.reset()
-      runOnUiThread {
-        streamingWidth = 0
-        streamingHeight = 0
-        sessionActiveUi = false
-        shareTransferProgress = null
-        shareTransferLabel = ""
+      val isCurrentSession = sessionOutput === output || sessionSocket === socket
+      if (isCurrentSession) {
+        sessionOutput = null
+        shareOnlySession = false
+        fileIncomingExecutor.execute { shareStorage.abortAllIncoming(this) }
+        SessionNotification.dismiss(this)
+        audioPlayer.reset()
+        player.reset()
+        runOnUiThread {
+          streamingWidth = 0
+          streamingHeight = 0
+          sessionActiveUi = false
+          shareTransferProgress = null
+          shareTransferLabel = ""
+        }
       }
       try {
         socket.close()
@@ -1747,6 +1783,9 @@ class MainActivity : ComponentActivity() {
         break
       }
       if (next != '\r'.code) {
+        if (buffer.size() >= 4096) {
+          throw IOException("Handshake line exceeded maximum length.")
+        }
         buffer.write(next)
       }
     }

@@ -192,7 +192,7 @@ internal sealed class SeamlessPhoneControlBridge
 
     private Window? edgeBadgeWindow;
     private TextBlock? edgeBadgeText;
-    private Window? edgeDropWindow;
+    private volatile Window? edgeDropWindow;
     private Border? edgeDropBorder;
     private TextBlock? edgeDropText;
     private volatile bool edgeDropActive;
@@ -347,11 +347,23 @@ internal sealed class SeamlessPhoneControlBridge
             };
             proc.OutputDataReceived += (_, args) =>
             {
-                if (args.Data is not null) lock (outputLock) stdoutBuilder.AppendLine(args.Data);
+                if (args.Data is not null)
+                {
+                    lock (outputLock)
+                    {
+                        if (stdoutBuilder.Length < 32768) stdoutBuilder.AppendLine(args.Data);
+                    }
+                }
             };
             proc.ErrorDataReceived += (_, args) =>
             {
-                if (args.Data is not null) lock (outputLock) stderrBuilder.AppendLine(args.Data);
+                if (args.Data is not null)
+                {
+                    lock (outputLock)
+                    {
+                        if (stderrBuilder.Length < 32768) stderrBuilder.AppendLine(args.Data);
+                    }
+                }
             };
 
             if (!proc.Start())
@@ -667,7 +679,19 @@ internal sealed class SeamlessPhoneControlBridge
             ? ScrcpyController.TranslateScrcpyError(stderrText, stdoutText, exitCode)
             : "Phone control connection ended.";
 
-        await CleanupInternalAsync();
+        await lifecycleLock.WaitAsync();
+        try
+        {
+            if (stopRequested)
+            {
+                return;
+            }
+            await CleanupInternalAsync(fromReaderTask: true);
+        }
+        finally
+        {
+            lifecycleLock.Release();
+        }
         _ = Application.Current?.Dispatcher.BeginInvoke(() => SessionEnded?.Invoke(errorMessage));
     }
 
@@ -1570,7 +1594,7 @@ internal sealed class SeamlessPhoneControlBridge
 
     private static void OnDispatcherUnhandledExceptionCleanup(object sender, DispatcherUnhandledExceptionEventArgs e) => _ = ClipCursor(IntPtr.Zero);
 
-    private async Task CleanupInternalAsync()
+    private async Task CleanupInternalAsync(bool fromReaderTask = false)
     {
         StopDedicatedInputThread();
         UnregisterCrashSafetyGuards();
@@ -1605,9 +1629,13 @@ internal sealed class SeamlessPhoneControlBridge
             writerThread = null;
         }
 
-        if (readerTask is not null)
+        if (!fromReaderTask && readerTask is not null)
         {
             try { await readerTask; } catch (Exception) { }
+            readerTask = null;
+        }
+        else if (fromReaderTask)
+        {
             readerTask = null;
         }
 

@@ -39,8 +39,9 @@ internal sealed class WifiPhoneHost
     private SslStream? activeStream;
     private H264ScreenStreamer? streamer;
     private WasapiAudioStreamer? audioStreamer;
-    private DisplayBounds? activeDisplay;
+    private volatile DisplayBoundsBox? activeDisplayBox;
     private string? activePairingCode;
+    private int failedPairingAttempts;
 
     public event Action? ClientConnected;
     public event Action<string>? StatusChanged;
@@ -71,6 +72,7 @@ internal sealed class WifiPhoneHost
             var fingerprintHex = Convert.ToHexString(certificate.GetCertHash(HashAlgorithmName.SHA256));
             var code = RandomNumberGenerator.GetInt32(100000, 1000000).ToString();
             activePairingCode = code;
+            Interlocked.Exchange(ref failedPairingAttempts, 0);
 
             var tcpListener = CreateListener();
             var port = ((IPEndPoint)tcpListener.LocalEndpoint).Port;
@@ -111,14 +113,14 @@ internal sealed class WifiPhoneHost
             }
 
             await StopStreamerCoreAsync();
-            activeDisplay = display;
+            activeDisplayBox = new DisplayBoundsBox(display);
 
             var newStreamer = new H264ScreenStreamer(
                 display,
                 SendFrameAsync,
                 updated =>
                 {
-                    activeDisplay = updated;
+                    activeDisplayBox = new DisplayBoundsBox(updated);
                     onModeChanged?.Invoke(updated);
                 });
             streamer = newStreamer;
@@ -171,7 +173,7 @@ internal sealed class WifiPhoneHost
             await SendAudioRouteCoreAsync(audioMode, CancellationToken.None);
         }
 
-        if (audioMode != 1 && activeStream is not null && activeDisplay is not null)
+        if (audioMode != 1 && activeStream is not null && activeDisplayBox is not null)
         {
             var newAudio = new WasapiAudioStreamer(SendFrameAsync);
             audioStreamer = newAudio;
@@ -292,11 +294,12 @@ internal sealed class WifiPhoneHost
         CancellationToken token)
     {
         SslStream? ssl = null;
+        var promotedToActive = false;
         var reason = "Phone disconnected.";
+        using var authTimeout = CancellationTokenSource.CreateLinkedTokenSource(token);
         try
         {
             ssl = new SslStream(client.GetStream(), leaveInnerStreamOpen: false);
-            using var authTimeout = CancellationTokenSource.CreateLinkedTokenSource(token);
             authTimeout.CancelAfter(TimeSpan.FromSeconds(10));
             await ssl.AuthenticateAsServerAsync(
                 new SslServerAuthenticationOptions
@@ -308,14 +311,18 @@ internal sealed class WifiPhoneHost
                 },
                 authTimeout.Token);
 
-            var line = await ReadLineUtf8Async(ssl, authTimeout.Token);
-            if (line != $"{HelloPrefix} {expectedCode}")
+            var line = await ReadLineUtf8Async(ssl, authTimeout.Token) ?? string.Empty;
+            var expectedLineBytes = Encoding.UTF8.GetBytes($"{HelloPrefix} {expectedCode}");
+            var actualLineBytes = Encoding.UTF8.GetBytes(line);
+            if (actualLineBytes.Length != expectedLineBytes.Length ||
+                !CryptographicOperations.FixedTimeEquals(actualLineBytes, expectedLineBytes))
             {
+                var fails = Interlocked.Increment(ref failedPairingAttempts);
+                await Task.Delay(Math.Min(4000, 300 * fails), token);
                 StatusChanged?.Invoke("Rejected an unpaired Wi-Fi connection attempt (wrong pairing code).");
-                ssl.Dispose();
-                client.Dispose();
                 return;
             }
+            Interlocked.Exchange(ref failedPairingAttempts, 0);
 
             var responseBytes = Encoding.UTF8.GetBytes($"{HelloPrefix}\n{Connected}\n");
             await ssl.WriteAsync(responseBytes, authTimeout.Token);
@@ -327,6 +334,7 @@ internal sealed class WifiPhoneHost
                 await DisconnectClientCoreAsync();
                 activeClient = client;
                 activeStream = ssl;
+                promotedToActive = true;
             }
             finally
             {
@@ -357,12 +365,12 @@ internal sealed class WifiPhoneHost
                 {
                     await SendFrameAsync(UsbPhoneConnection.FrameTypePong, [], token);
                 }
-                else if (frameType == UsbPhoneConnection.FrameTypeTouchEvent && payload is { Length: >= 9 } && activeDisplay is { } disp)
+                else if (frameType == UsbPhoneConnection.FrameTypeTouchEvent && payload is { Length: >= 9 } && activeDisplayBox is { } dispBox)
                 {
                     var action = payload[0];
                     var nx = BinaryPrimitives.ReadSingleBigEndian(payload.AsSpan(1, 4));
                     var ny = BinaryPrimitives.ReadSingleBigEndian(payload.AsSpan(5, 4));
-                    WindowsInputInjector.InjectTouch(disp, action, nx, ny);
+                    WindowsInputInjector.InjectTouch(dispBox.Value, action, nx, ny);
                 }
                 else if (frameType == UsbPhoneConnection.FrameTypeAudioRoute && payload is { Length: >= 1 })
                 {
@@ -406,9 +414,13 @@ internal sealed class WifiPhoneHost
         {
             reason = "Phone closed the Wi-Fi connection.";
         }
-        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        catch (OperationCanceledException) when (authTimeout.IsCancellationRequested || token.IsCancellationRequested)
         {
-            return;
+            if (!promotedToActive)
+            {
+                return;
+            }
+            reason = "Wi-Fi session timed out.";
         }
         catch (Exception exception) when (exception is IOException or SocketException or AuthenticationException)
         {
@@ -417,6 +429,14 @@ internal sealed class WifiPhoneHost
         catch (ObjectDisposedException)
         {
             return;
+        }
+        finally
+        {
+            if (!promotedToActive)
+            {
+                ssl?.Dispose();
+                client.Dispose();
+            }
         }
 
         await stateLock.WaitAsync();
@@ -507,7 +527,7 @@ internal sealed class WifiPhoneHost
 
     private async Task StopStreamerCoreAsync()
     {
-        activeDisplay = null;
+        activeDisplayBox = null;
         var activeAudio = audioStreamer;
         audioStreamer = null;
         if (activeAudio is not null)
@@ -639,6 +659,10 @@ internal sealed class WifiPhoneHost
 
             if (single[0] != (byte)'\r')
             {
+                if (bytes.Count >= 4096)
+                {
+                    throw new IOException("The phone sent an oversized Wi-Fi handshake line.");
+                }
                 bytes.Add(single[0]);
             }
         }

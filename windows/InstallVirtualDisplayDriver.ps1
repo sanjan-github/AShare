@@ -127,7 +127,7 @@ if ($LASTEXITCODE -ne 0) {
 [AShareDeviceSetup]::Install()
 }
 catch {
-    $_ | Out-String | Add-Content -LiteralPath $LogPath
+    Write-Output ($_ | Out-String)
     throw
 }
 finally {

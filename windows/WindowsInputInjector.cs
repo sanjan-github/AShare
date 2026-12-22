@@ -21,6 +21,11 @@ internal static class WindowsInputInjector
 
     public static void InjectTouch(DisplayBounds display, byte action, float normX, float normY)
     {
+        if (!float.IsFinite(normX) || !float.IsFinite(normY))
+        {
+            return;
+        }
+
         var vx = GetSystemMetrics(SmXVirtualScreen);
         var vy = GetSystemMetrics(SmYVirtualScreen);
         var vw = Math.Max(1, GetSystemMetrics(SmCxVirtualScreen));

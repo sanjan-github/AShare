@@ -50,7 +50,7 @@ internal object WifiClient {
       context.startActivity(intent)
     } catch (_: Exception) {
       val fallback = Intent(Settings.ACTION_WIFI_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-      context.startActivity(fallback)
+      runCatching { context.startActivity(fallback) }
     }
   }
 
@@ -99,7 +99,8 @@ internal object WifiClient {
           if (parts.size >= 4 && parts[0] == "ASHARE_HOST/1") {
             val ip = packet.address.hostAddress ?: continue
             val port = parts[2].toIntOrNull() ?: continue
-            val fp = parts[3].uppercase()
+            val fp = parts[3].trim().uppercase()
+            if (!isValidFingerprint(fp)) continue
             found[ip] = DiscoveredHost(parts[1], ip, port, fp)
           }
         } catch (_: SocketTimeoutException) {
@@ -111,7 +112,18 @@ internal object WifiClient {
     return found.values.toList()
   }
 
+  fun isValidFingerprint(hex: String?): Boolean {
+    if (hex.isNullOrBlank()) return false
+    val trimmed = hex.trim()
+    return trimmed.length == 64 && trimmed.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }
+  }
+
   fun connectTls(hostIp: String, port: Int, expectedFingerprintHex: String?): SSLSocket {
+    val pinnedFingerprint = expectedFingerprintHex?.trim().orEmpty()
+    if (!isValidFingerprint(pinnedFingerprint)) {
+      throw CertificateException("Missing or invalid Windows TLS certificate fingerprint.")
+    }
+
     val trustManager = object : X509TrustManager {
       override fun checkClientTrusted(chain: Array<X509Certificate>, authType: String) = Unit
       override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
@@ -120,12 +132,10 @@ internal object WifiClient {
         if (chain.isEmpty()) {
           throw CertificateException("Server presented no TLS certificate.")
         }
-        if (!expectedFingerprintHex.isNullOrBlank()) {
-          val digest = MessageDigest.getInstance("SHA-256").digest(chain[0].encoded)
-          val actualHex = digest.joinToString("") { "%02X".format(it) }
-          if (!actualHex.equals(expectedFingerprintHex.trim(), ignoreCase = true)) {
-            throw CertificateException("Server TLS certificate fingerprint did not match.")
-          }
+        val digest = MessageDigest.getInstance("SHA-256").digest(chain[0].encoded)
+        val actualHex = digest.joinToString("") { "%02X".format(it) }
+        if (!actualHex.equals(pinnedFingerprint, ignoreCase = true)) {
+          throw CertificateException("Server TLS certificate fingerprint did not match.")
         }
       }
     }
