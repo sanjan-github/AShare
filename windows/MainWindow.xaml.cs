@@ -124,7 +124,10 @@ public partial class MainWindow : Window
     private readonly SemaphoreSlim displaySwitchLock = new(1, 1);
     private readonly ClipboardSyncGuard clipboardGuard = new();
     private readonly ObservableCollection<ReceivedShareItem> receivedShareFiles = [];
+    private readonly ReverseShareReceiver reverseShareReceiver = new();
+    private readonly ExtendedScreenDropDock extendedDropDock = new();
     private IReadOnlyList<AdbDevice> knownControlDevices = Array.Empty<AdbDevice>();
+    private string? activeControlSerial;
     private CancellationTokenSource? shareTransferCts;
     private Point? receivedFileDragStart;
     private string lastSyncedClipPreview = string.Empty;
@@ -224,6 +227,13 @@ public partial class MainWindow : Window
         wifiHost.FileReceived += HandleShareFileReceived;
         phoneConnection.ShareError += HandleShareError;
         wifiHost.ShareError += HandleShareError;
+        reverseShareReceiver.ClipboardTextReceived += HandleRemoteClipboardReceived;
+        reverseShareReceiver.FileTransferProgress += HandleShareProgress;
+        reverseShareReceiver.FileReceived += HandleShareFileReceived;
+        reverseShareReceiver.ShareError += HandleShareError;
+        seamlessBridge.ClipboardTextReceived += HandleRemoteClipboardReceived;
+        seamlessBridge.FilesDroppedOnEdge += files => Dispatcher.BeginInvoke(() => _ = SendFilesToControlPhoneAsync(files));
+        extendedDropDock.FilesDropped += files => Dispatcher.BeginInvoke(() => _ = SendFilesToActiveSessionAsync(files));
 
         phoneConnection.AudioRouteChanged += mode => Dispatcher.BeginInvoke(() =>
         {
@@ -664,6 +674,8 @@ public partial class MainWindow : Window
             {
                 await scrcpyController.StopAsync();
                 await seamlessBridge.StopAsync();
+                await reverseShareReceiver.StopAsync();
+                activeControlSerial = null;
                 SetControlUiRunning(false);
                 ControlStatus.Text = "Phone control stopped.";
             }
@@ -943,17 +955,17 @@ public partial class MainWindow : Window
             var edgeName = GetSelectedPhoneEdge() == PhoneScreenEdge.Right ? "right" : "left";
             var returnDirection = GetSelectedPhoneEdge() == PhoneScreenEdge.Right ? "left" : "right";
             ControlAltHint.Text =
-                $"Move mouse past the {edgeName} edge of Windows to control your phone, and push {returnDirection} past your phone edge to return. Keys: Esc = Back • Win = Home • Win+Tab = Recent apps (Ctrl+Alt+Esc emergency exit).";
+                $"Cross-paste works automatically (Ctrl+C / Ctrl+V both ways). Move mouse past the {edgeName} edge to control phone, or drag files to that edge to send (push {returnDirection} to return; Esc = Back, Win = Home, Win+Tab = Recent).";
         }
         else if (isAltCapture)
         {
             ControlAltHint.Text =
-                "Click inside the AShare control window to send mouse & keyboard smoothly to your phone. Keys: Alt = release mouse to Windows • Win = Home • Win+Tab = Recent apps • Alt+B = Back.";
+                "Click inside the AShare control window to send mouse & keyboard smoothly (auto clipboard sync active). Keys: Alt = release mouse to Windows • Win = Home • Win+Tab = Recent apps • Alt+B = Back.";
         }
         else
         {
             ControlAltHint.Text =
-                "Move your mouse freely in and out of the phone window without pressing Alt. Shortcuts: Shift+Right-click (or Alt+B) = Back • Win = Home • Win+Tab = Recent apps.";
+                "Move mouse freely in and out of the phone window without pressing Alt (auto clipboard sync active; drop files onto the mirror window to send). Shortcuts: Shift+Right-click (or Alt+B) = Back • Win = Home • Win+Tab = Recent apps.";
         }
     }
 
@@ -999,6 +1011,8 @@ public partial class MainWindow : Window
 
     private void HandleControlSessionEnded(string? error)
     {
+        _ = reverseShareReceiver.StopAsync();
+        activeControlSerial = null;
         SetControlUiRunning(false);
         if (!string.IsNullOrWhiteSpace(error))
         {
@@ -1422,7 +1436,7 @@ public partial class MainWindow : Window
     private async Task HandleWindowsClipboardUpdatedAsync()
     {
         if (ClipboardAutoSyncCheckBox?.IsChecked != true ||
-            (!phoneConnection.IsConnected && !wifiHost.IsConnected))
+            (!phoneConnection.IsConnected && !wifiHost.IsConnected && !seamlessBridge.IsRunning))
         {
             return;
         }
@@ -1438,7 +1452,7 @@ public partial class MainWindow : Window
 
     private async Task SendClipboardTextToActiveSessionAsync(string text, bool showErrors)
     {
-        if (!phoneConnection.IsConnected && !wifiHost.IsConnected)
+        if (!phoneConnection.IsConnected && !wifiHost.IsConnected && !seamlessBridge.IsRunning)
         {
             if (showErrors)
             {
@@ -1449,16 +1463,28 @@ public partial class MainWindow : Window
 
         try
         {
+            var sentAny = false;
             if (phoneConnection.IsConnected)
             {
                 await phoneConnection.SendClipboardTextAsync(text);
+                sentAny = true;
             }
             else if (wifiHost.IsConnected)
             {
                 await wifiHost.SendClipboardTextAsync(text);
+                sentAny = true;
             }
 
-            UpdateClipboardPreview(text, "Sent to phone");
+            if (seamlessBridge.IsRunning)
+            {
+                seamlessBridge.SendClipboardText(text);
+                sentAny = true;
+            }
+
+            if (sentAny)
+            {
+                UpdateClipboardPreview(text, "Sent to phone");
+            }
         }
         catch (Exception exception) when (exception is IOException or InvalidOperationException or SocketException)
         {
@@ -1697,10 +1723,58 @@ public partial class MainWindow : Window
         }
     }
 
+    private async Task SendFilesToControlPhoneAsync(IReadOnlyList<string> files)
+    {
+        if (phoneConnection.IsConnected || wifiHost.IsConnected)
+        {
+            await SendFilesToActiveSessionAsync(files);
+            return;
+        }
+
+        var serial = activeControlSerial;
+        if (string.IsNullOrWhiteSpace(serial))
+        {
+            return;
+        }
+
+        if (shareTransferCts is not null)
+        {
+            ControlStatus.Text = "Wait for the current file transfer to finish.";
+            return;
+        }
+
+        var cts = new CancellationTokenSource();
+        shareTransferCts = cts;
+        try
+        {
+            ControlStatus.Text = $"Sending {files.Count} file(s) to Downloads/AShare on phone…";
+            await ShareTransferCoordinator.AdbPushFilesAsync(serial, files, HandleShareProgress, cts.Token);
+            ControlStatus.Text = $"Sent {files.Count} file(s) to Downloads/AShare on your phone.";
+        }
+        catch (Exception exception) when (exception is IOException or TimeoutException or Win32Exception or OperationCanceledException)
+        {
+            ControlStatus.Text = $"Could not send files: {exception.Message}";
+        }
+        finally
+        {
+            if (ReferenceEquals(shareTransferCts, cts))
+            {
+                shareTransferCts = null;
+            }
+            cts.Dispose();
+        }
+    }
+
     private async Task SendFilesToActiveSessionAsync(IReadOnlyList<string> files)
     {
         if (!phoneConnection.IsConnected && !wifiHost.IsConnected)
         {
+            if (!string.IsNullOrWhiteSpace(activeControlSerial))
+            {
+                await SendFilesToControlPhoneAsync(files);
+                return;
+            }
+
             SwitchMode(ModeShare);
             ShareConnectionStatus.Text = "Connect your phone over USB or Wi-Fi QR first, then drop files again.";
             return;
@@ -1854,14 +1928,25 @@ public partial class MainWindow : Window
                 Dispatcher.BeginInvoke(() => ControlStatus.Text = msg));
 
             ControlStatus.Text = "Starting phone control…";
+            activeControlSerial = selectedDevice.Serial;
+            try
+            {
+                await reverseShareReceiver.StartAsync(selectedDevice.Serial);
+            }
+            catch (Exception)
+            {
+                // Reverse share is optional if another tool already holds port 39084.
+            }
+
             if (isSeamless)
             {
                 var edge = GetSelectedPhoneEdge();
                 await seamlessBridge.StartAsync(scrcpyExe, selectedDevice.Serial, edge, GetSelectedPhoneSpeed());
+                await PushInitialClipboardIfEnabledAsync();
                 var edgeName = edge == PhoneScreenEdge.Right ? "right" : "left";
                 var returnDirection = edge == PhoneScreenEdge.Right ? "left" : "right";
                 ControlStatus.Text =
-                    $"Seamless control ready — move mouse past the {edgeName} edge of Windows to jump to your phone (push {returnDirection} to return; Esc = Back, Win = Home, Win+Tab = Recent).";
+                    $"Seamless control & cross-paste ready — move mouse past the {edgeName} edge to control phone, or drag files to that edge to send (push {returnDirection} to return; Esc = Back, Win = Home, Win+Tab = Recent).";
             }
             else if (isAltCapture)
             {
@@ -1873,7 +1958,7 @@ public partial class MainWindow : Window
             {
                 await scrcpyController.StartAsync(scrcpyExe, selectedDevice.Serial, ScrcpyControlMode.MirrorAndControl);
                 ControlStatus.Text =
-                    "Mirroring & controlling phone — move mouse freely in and out of the phone window without pressing Alt.";
+                    "Mirroring & controlling phone — move mouse freely without pressing Alt; drag files onto the mirror window to send.";
             }
 
             SetControlUiRunning(true);
@@ -1884,6 +1969,8 @@ public partial class MainWindow : Window
                                              UnauthorizedAccessException or HttpRequestException or TaskCanceledException or
                                              Win32Exception or InvalidOperationException or ArgumentException)
         {
+            await reverseShareReceiver.StopAsync();
+            activeControlSerial = null;
             SetControlUiRunning(false);
             ControlStatus.Text = exception.Message;
             UpdateSessionBar();
@@ -1895,6 +1982,8 @@ public partial class MainWindow : Window
         StopControlButton.IsEnabled = false;
         await scrcpyController.StopAsync();
         await seamlessBridge.StopAsync();
+        await reverseShareReceiver.StopAsync();
+        activeControlSerial = null;
         SetControlUiRunning(false);
         ControlStatus.Text = "Phone control stopped.";
         if (!phoneConnection.IsConnected && !wifiHost.IsConnected)
@@ -2062,6 +2151,7 @@ public partial class MainWindow : Window
 
     private async Task TurnVirtualScreenOffSafelyAsync()
     {
+        extendedDropDock.Hide();
         await displaySwitchLock.WaitAsync();
         try
         {
@@ -2224,7 +2314,8 @@ public partial class MainWindow : Window
         }
 
         PhoneStatus.Text = $"Streaming {activeDisplay.Width}×{activeDisplay.Height} @ {activeDisplay.RefreshRate} fps over USB.";
-        MainStatus.Text = "Connected over USB — drag any window across the right edge onto your phone.";
+        MainStatus.Text = "Connected over USB — drag any window across onto your phone, or drop files on the phone drop bar.";
+        extendedDropDock.ShowOnDisplay(activeDisplay);
         UpdateSessionBar();
     }
 
@@ -2276,7 +2367,8 @@ public partial class MainWindow : Window
         }
 
         WifiStatus.Text = $"Streaming {activeDisplay.Width}×{activeDisplay.Height} @ {activeDisplay.RefreshRate} fps over Wi-Fi.";
-        MainStatus.Text = "Connected over Wi-Fi — drag any window across the right edge onto your phone.";
+        MainStatus.Text = "Connected over Wi-Fi — drag any window across onto your phone, or drop files on the phone drop bar.";
+        extendedDropDock.ShowOnDisplay(activeDisplay);
         UpdateSessionBar();
     }
 
@@ -2290,11 +2382,13 @@ public partial class MainWindow : Window
         e.Cancel = true;
         SystemEvents.UserPreferenceChanged -= SystemEvents_UserPreferenceChanged;
         shareTransferCts?.Cancel();
+        extendedDropDock.Hide();
         UnregisterMediaHotkeys();
         UnregisterClipboardListener();
         windowHwndSource?.RemoveHook(WindowHotKeyHook);
         await scrcpyController.StopAsync();
         await seamlessBridge.StopAsync();
+        await reverseShareReceiver.StopAsync();
         await musicController.StopAsync();
         await phoneConnection.DisconnectAsync();
         await wifiHost.StopHostingAsync();

@@ -28,9 +28,15 @@ internal enum PhoneScreenEdge
 /// </summary>
 internal sealed class SeamlessPhoneControlBridge
 {
+    private const byte MsgTypeSetClipboard = 9;
     private const byte MsgTypeUhidCreate = 12;
     private const byte MsgTypeUhidInput = 13;
     private const byte MsgTypeBackOrScreenOn = 4;
+    private const byte DeviceMsgTypeClipboard = 0;
+    private const byte DeviceMsgTypeAckClipboard = 1;
+    private const byte DeviceMsgTypeUhidOutput = 2;
+    private const int MaxClipboardUtf8Bytes = 262130;
+    private const int VkLButton = 0x01;
     private const ushort KeyboardUhidId = 1;
     private const ushort MouseUhidId = 2;
 
@@ -186,6 +192,12 @@ internal sealed class SeamlessPhoneControlBridge
 
     private Window? edgeBadgeWindow;
     private TextBlock? edgeBadgeText;
+    private Window? edgeDropWindow;
+    private Border? edgeDropBorder;
+    private TextBlock? edgeDropText;
+    private volatile bool edgeDropActive;
+    private long lastEdgeDropTriggerMs;
+    private long clipboardSequence = 1;
 
     private volatile bool isControllingPhone;
     private volatile bool stopRequested;
@@ -209,6 +221,38 @@ internal sealed class SeamlessPhoneControlBridge
 
     public event Action<string?>? SessionEnded;
     public event Action<bool>? PhoneFocusChanged;
+    public event Action<string>? ClipboardTextReceived;
+    public event Action<IReadOnlyList<string>>? FilesDroppedOnEdge;
+
+    public void SendClipboardText(string text)
+    {
+        if (!IsRunning || string.IsNullOrEmpty(text))
+        {
+            return;
+        }
+
+        var utf8 = Encoding.UTF8.GetBytes(text);
+        var byteLen = utf8.Length;
+        if (byteLen > MaxClipboardUtf8Bytes)
+        {
+            byteLen = MaxClipboardUtf8Bytes;
+            while (byteLen > 0 && (utf8[byteLen] & 0xC0) == 0x80)
+            {
+                byteLen--;
+            }
+        }
+
+        var seq = Interlocked.Increment(ref clipboardSequence);
+        var packet = new byte[14 + byteLen];
+        packet[0] = MsgTypeSetClipboard;
+        BinaryPrimitives.WriteInt64BigEndian(packet.AsSpan(1, 8), seq);
+        packet[9] = 0; // paste = false (set device clipboard silently for Ctrl+V)
+        BinaryPrimitives.WriteInt32BigEndian(packet.AsSpan(10, 4), byteLen);
+        Buffer.BlockCopy(utf8, 0, packet, 14, byteLen);
+
+        immediatePackets.Enqueue(packet);
+        writerWakeEvent.Set();
+    }
 
     public void SetEdge(PhoneScreenEdge edge)
     {
@@ -290,7 +334,7 @@ internal sealed class SeamlessPhoneControlBridge
             startInfo.ArgumentList.Add("send_device_meta=false");
             startInfo.ArgumentList.Add("send_dummy_byte=true");
             startInfo.ArgumentList.Add("cleanup=false");
-            startInfo.ArgumentList.Add("clipboard_autosync=false");
+            startInfo.ArgumentList.Add("clipboard_autosync=true");
 
             var stdoutBuilder = new StringBuilder();
             var stderrBuilder = new StringBuilder();
@@ -542,17 +586,57 @@ internal sealed class SeamlessPhoneControlBridge
         object outputLock,
         CancellationToken token)
     {
-        var buffer = new byte[1024];
+        var typeBuf = new byte[1];
+        var lenBuf = new byte[4];
+        var ackBuf = new byte[8];
         try
         {
             while (!token.IsCancellationRequested)
             {
-                var read = await stream.ReadAsync(buffer, token);
-                if (read <= 0)
+                await stream.ReadExactlyAsync(typeBuf, token);
+                switch (typeBuf[0])
                 {
-                    break;
+                    case DeviceMsgTypeClipboard:
+                    {
+                        await stream.ReadExactlyAsync(lenBuf, token);
+                        var len = BinaryPrimitives.ReadInt32BigEndian(lenBuf);
+                        if (len < 0 || len > 1024 * 1024)
+                        {
+                            return;
+                        }
+                        if (len > 0)
+                        {
+                            var payload = new byte[len];
+                            await stream.ReadExactlyAsync(payload, token);
+                            var text = Encoding.UTF8.GetString(payload);
+                            ClipboardTextReceived?.Invoke(text);
+                        }
+                        break;
+                    }
+                    case DeviceMsgTypeAckClipboard:
+                    {
+                        await stream.ReadExactlyAsync(ackBuf, token);
+                        break;
+                    }
+                    case DeviceMsgTypeUhidOutput:
+                    {
+                        await stream.ReadExactlyAsync(lenBuf, token);
+                        var size = BinaryPrimitives.ReadUInt16BigEndian(lenBuf.AsSpan(2, 2));
+                        if (size > 0)
+                        {
+                            var skip = new byte[size];
+                            await stream.ReadExactlyAsync(skip, token);
+                        }
+                        break;
+                    }
+                    default:
+                        return;
                 }
             }
+        }
+        catch (EndOfStreamException)
+        {
+            // Socket closed cleanly.
         }
         catch (OperationCanceledException)
         {
@@ -886,13 +970,45 @@ internal sealed class SeamlessPhoneControlBridge
 
         if (!isControllingPhone)
         {
+            if (msg == WmLButtonUp)
+            {
+                if (edgeDropWindow is not null && !edgeDropActive)
+                {
+                    _ = Application.Current?.Dispatcher.BeginInvoke(HideEdgeDropWindow);
+                }
+                return CallNextHookEx(mouseHook, nCode, wParam, lParam);
+            }
+
             if (msg == WmMouseMove && Environment.TickCount64 >= Volatile.Read(ref cooldownUntilTickMs))
             {
                 var edge = (PhoneScreenEdge)Volatile.Read(ref activeEdgeValue);
+                var leftDown = (GetAsyncKeyState(VkLButton) & 0x8000) != 0;
+                if (leftDown)
+                {
+                    var nearRight = edge == PhoneScreenEdge.Right && hookStruct->pt.x >= cachedVsRight - 20;
+                    var nearLeft = edge == PhoneScreenEdge.Left && hookStruct->pt.x <= cachedVsLeft + 20;
+                    if (nearRight || nearLeft)
+                    {
+                        var nowMs = Environment.TickCount64;
+                        if (nowMs - Volatile.Read(ref lastEdgeDropTriggerMs) > 250)
+                        {
+                            Volatile.Write(ref lastEdgeDropTriggerMs, nowMs);
+                            var cursorY = hookStruct->pt.y;
+                            _ = Application.Current?.Dispatcher.BeginInvoke(() => ShowEdgeDropZoneTemporarily(edge, cursorY));
+                        }
+                    }
+                    else if (!edgeDropActive)
+                    {
+                        _ = Application.Current?.Dispatcher.BeginInvoke(HideEdgeDropWindow);
+                    }
+                    return CallNextHookEx(mouseHook, nCode, wParam, lParam);
+                }
+
                 var hitRight = edge == PhoneScreenEdge.Right && hookStruct->pt.x >= cachedVsRight;
                 var hitLeft = edge == PhoneScreenEdge.Left && hookStruct->pt.x <= cachedVsLeft;
                 if (hitRight || hitLeft)
                 {
+                    _ = Application.Current?.Dispatcher.BeginInvoke(HideEdgeDropWindow);
                     EnterPhoneControl(hookStruct->pt.y);
                     return (IntPtr)1;
                 }
@@ -1213,6 +1329,136 @@ internal sealed class SeamlessPhoneControlBridge
             edgeBadgeWindow.Show();
             edgeBadgeWindow.Hide();
         }
+
+        if (edgeDropWindow is null)
+        {
+            edgeDropText = new TextBlock
+            {
+                Text = "Drop\n→ Phone",
+                FontSize = 12,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = Brushes.White,
+                TextAlignment = TextAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            edgeDropBorder = new Border
+            {
+                Background = new SolidColorBrush(Color.FromArgb(225, 13, 122, 117)),
+                BorderBrush = Brushes.White,
+                BorderThickness = new Thickness(1.5),
+                CornerRadius = new CornerRadius(12),
+                Padding = new Thickness(8, 12, 8, 12),
+                Child = edgeDropText
+            };
+            edgeDropWindow = new Window
+            {
+                Width = 76,
+                Height = 220,
+                WindowStyle = WindowStyle.None,
+                ResizeMode = ResizeMode.NoResize,
+                AllowsTransparency = true,
+                Background = Brushes.Transparent,
+                ShowInTaskbar = false,
+                Topmost = true,
+                ShowActivated = false,
+                AllowDrop = true,
+                Content = edgeDropBorder
+            };
+            edgeDropWindow.DragEnter += (_, args) =>
+            {
+                if (!args.Data.GetDataPresent("AShare.InternalFileDrop") &&
+                    args.Data.GetDataPresent(DataFormats.FileDrop) &&
+                    args.Data.GetData(DataFormats.FileDrop) is string[] files &&
+                    files.Any(File.Exists))
+                {
+                    edgeDropActive = true;
+                    args.Effects = DragDropEffects.Copy;
+                    edgeDropWindow.Width = 112;
+                    if (edgeDropText is not null)
+                    {
+                        edgeDropText.Text = "Drop to send\n→ Phone";
+                    }
+                    if (edgeDropBorder is not null)
+                    {
+                        edgeDropBorder.Background = new SolidColorBrush(Color.FromArgb(245, 13, 122, 117));
+                    }
+                    var edge = (PhoneScreenEdge)Volatile.Read(ref activeEdgeValue);
+                    if (edge == PhoneScreenEdge.Right)
+                    {
+                        edgeDropWindow.Left = SystemParameters.WorkArea.Right - edgeDropWindow.Width;
+                    }
+                }
+                else
+                {
+                    args.Effects = DragDropEffects.None;
+                    HideEdgeDropWindow();
+                }
+                args.Handled = true;
+            };
+            edgeDropWindow.DragLeave += (_, _) => HideEdgeDropWindow();
+            edgeDropWindow.Drop += (_, args) =>
+            {
+                var dropped = !args.Data.GetDataPresent("AShare.InternalFileDrop")
+                    ? (args.Data.GetData(DataFormats.FileDrop) as string[])?.Where(File.Exists).ToArray() ?? []
+                    : [];
+                HideEdgeDropWindow();
+                args.Handled = true;
+                if (dropped.Length > 0)
+                {
+                    FilesDroppedOnEdge?.Invoke(dropped);
+                }
+            };
+            edgeDropWindow.Left = -32000;
+            edgeDropWindow.Top = -32000;
+            edgeDropWindow.Show();
+            edgeDropWindow.Hide();
+        }
+    }
+
+    private void ShowEdgeDropZoneTemporarily(PhoneScreenEdge edge, int physicalCursorY)
+    {
+        if (edgeDropWindow is null || isControllingPhone)
+        {
+            return;
+        }
+
+        edgeDropActive = false;
+        edgeDropWindow.Width = 56;
+        if (edgeDropText is not null)
+        {
+            edgeDropText.Text = "Send\n→";
+        }
+
+        var scaleY = 1.0;
+        var source = PresentationSource.FromVisual(edgeDropWindow);
+        if (source?.CompositionTarget is not null)
+        {
+            scaleY = source.CompositionTarget.TransformFromDevice.M22;
+        }
+        var dipY = physicalCursorY * scaleY;
+        var area = SystemParameters.WorkArea;
+        edgeDropWindow.Left = edge == PhoneScreenEdge.Right ? area.Right - edgeDropWindow.Width : area.Left;
+        edgeDropWindow.Top = Math.Clamp(dipY - (edgeDropWindow.Height / 2.0), area.Top + 8, Math.Max(area.Top + 8, area.Bottom - edgeDropWindow.Height - 8));
+        edgeDropWindow.Show();
+
+        var capturedTrigger = Volatile.Read(ref lastEdgeDropTriggerMs);
+        _ = Task.Delay(350).ContinueWith(_ => Application.Current?.Dispatcher.BeginInvoke(() =>
+        {
+            if (!edgeDropActive && Volatile.Read(ref lastEdgeDropTriggerMs) == capturedTrigger &&
+                (GetAsyncKeyState(VkLButton) & 0x8000) == 0)
+            {
+                HideEdgeDropWindow();
+            }
+        }));
+    }
+
+    private void HideEdgeDropWindow()
+    {
+        edgeDropActive = false;
+        if (edgeDropWindow is not null && edgeDropWindow.IsVisible)
+        {
+            edgeDropWindow.Hide();
+        }
     }
 
     private void UpdateEdgeBadgeLabel()
@@ -1335,6 +1581,11 @@ internal sealed class SeamlessPhoneControlBridge
             edgeBadgeWindow?.Close();
             edgeBadgeWindow = null;
             edgeBadgeText = null;
+            edgeDropWindow?.Close();
+            edgeDropWindow = null;
+            edgeDropBorder = null;
+            edgeDropText = null;
+            edgeDropActive = false;
         });
 
         try { sessionCts?.Cancel(); } catch (ObjectDisposedException) { }
@@ -1554,6 +1805,7 @@ internal sealed class SeamlessPhoneControlBridge
     [DllImport("user32.dll")] private static extern bool ClipCursor(ref RectStruct lpRect);
     [DllImport("user32.dll")] private static extern bool ClipCursor(IntPtr lpRect);
     [DllImport("user32.dll")] private static extern bool SetCursorPos(int x, int y);
+    [DllImport("user32.dll")] private static extern short GetAsyncKeyState(int vKey);
     [DllImport("user32.dll", SetLastError = true)] private static extern IntPtr CreateCursor(IntPtr hInst, int xHotSpot, int yHotSpot, int nWidth, int nHeight, byte[] pvAndPlane, byte[] pvXorPlane);
     [DllImport("user32.dll", SetLastError = true)] private static extern bool DestroyCursor(IntPtr hCursor);
     [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)] private static extern IntPtr RegisterClassExW(ref WndClassEx lpwcx);

@@ -1310,10 +1310,21 @@ class MainActivity : ComponentActivity() {
     }
 
     if (sessionOutput == null) {
-      runOnUiThread {
-        pendingSharedText = text
-        clipboardPreview = "Queued: ${text.replace('\n', ' ').take(180)}"
-        shareStatus = "Queued shared text — connect to your laptop to send."
+      fileTransferExecutor.execute {
+        if (trySendFrameViaReverseAdb(FRAME_TYPE_CLIPBOARD_TEXT, bytes)) {
+          lastSentClipText = text
+          lastSentClipTimeMs = System.currentTimeMillis()
+          runOnUiThread {
+            clipboardPreview = "Sent to laptop: ${text.replace('\n', ' ').take(180)}"
+            shareStatus = "Sent shared text to laptop clipboard."
+          }
+        } else {
+          runOnUiThread {
+            pendingSharedText = text
+            clipboardPreview = "Queued: ${text.replace('\n', ' ').take(180)}"
+            shareStatus = "Queued shared text — connect to your laptop to send."
+          }
+        }
       }
       return
     }
@@ -1329,14 +1340,21 @@ class MainActivity : ComponentActivity() {
 
   private fun enqueueOrSendUris(uris: List<Uri>) {
     if (uris.isEmpty()) return
-    if (sessionOutput == null) {
+    val activeOut = sessionOutput
+    if (activeOut != null) {
+      sendUrisOverActiveSession(uris)
+      return
+    }
+
+    fileTransferExecutor.execute {
+      if (trySendUrisViaReverseAdb(uris)) {
+        return@execute
+      }
       runOnUiThread {
         pendingShareUrisState = (pendingShareUrisState + uris).distinct()
         shareStatus = "Queued ${pendingShareUrisState.size} file(s) — connect USB or scan Wi-Fi QR on Windows to send."
       }
-      return
     }
-    sendUrisOverActiveSession(uris)
   }
 
   private fun flushPendingSharesIfConnected() {
@@ -1356,80 +1374,146 @@ class MainActivity : ComponentActivity() {
     fileTransferExecutor.execute {
       val output = sessionOutput
       if (output == null) {
-        runOnUiThread {
-          pendingShareUrisState = (pendingShareUrisState + uris).distinct()
-          shareStatus = "Connect to Windows first to send ${pendingShareUrisState.size} file(s)."
+        if (!trySendUrisViaReverseAdb(uris)) {
+          runOnUiThread {
+            pendingShareUrisState = (pendingShareUrisState + uris).distinct()
+            shareStatus = "Connect to Windows first to send ${pendingShareUrisState.size} file(s)."
+          }
         }
         return@execute
       }
 
-      val buffer = ByteArray(FILE_CHUNK_SIZE)
-      for (uri in uris) {
-        val meta = shareStorage.inspectOutgoingUri(this, uri) ?: continue
-        val transferId = outgoingTransferIdCounter.incrementAndGet()
-        val nameBytes = meta.displayName.toByteArray(StandardCharsets.UTF_8)
-        val mimeBytes = meta.mimeType.toByteArray(StandardCharsets.UTF_8)
-        if (14 + nameBytes.size + 2 + mimeBytes.size > MAX_FILE_START_BYTES) {
-          runOnUiThread { shareStatus = "Filename too long: ${meta.displayName}" }
-          continue
+      sendUrisToOutput(uris, output) { frameType, payload, len ->
+        writeFrameBlocking(output, frameType, payload, len)
+      }
+    }
+  }
+
+  private fun trySendFrameViaReverseAdb(frameType: Int, payload: ByteArray): Boolean {
+    return try {
+      Socket().use { socket ->
+        socket.connect(InetSocketAddress("127.0.0.1", REVERSE_SHARE_PORT), 900)
+        socket.tcpNoDelay = true
+        val input = socket.getInputStream()
+        val output = DataOutputStream(socket.getOutputStream())
+        output.write((HELLO + "\n").toByteArray(StandardCharsets.UTF_8))
+        output.flush()
+        if (readLineUtf8(input) != HELLO || readLineUtf8(input) != CONNECTED) {
+          return false
+        }
+        output.writeByte(frameType)
+        output.writeInt(payload.size)
+        if (payload.isNotEmpty()) output.write(payload)
+        output.writeByte(FRAME_TYPE_DISCONNECT)
+        output.writeInt(0)
+        output.flush()
+      }
+      true
+    } catch (_: IOException) {
+      false
+    }
+  }
+
+  private fun trySendUrisViaReverseAdb(uris: List<Uri>): Boolean {
+    return try {
+      Socket().use { socket ->
+        socket.connect(InetSocketAddress("127.0.0.1", REVERSE_SHARE_PORT), 900)
+        socket.tcpNoDelay = true
+        val input = socket.getInputStream()
+        val output = DataOutputStream(socket.getOutputStream())
+        output.write((HELLO + "\n").toByteArray(StandardCharsets.UTF_8))
+        output.flush()
+        if (readLineUtf8(input) != HELLO || readLineUtf8(input) != CONNECTED) {
+          return false
         }
 
-        val startPayload = ByteBuffer.allocate(14 + nameBytes.size + 2 + mimeBytes.size)
-          .order(ByteOrder.BIG_ENDIAN)
-          .putInt(transferId)
-          .putLong(meta.sizeBytes)
-          .putShort(nameBytes.size.toShort())
-          .put(nameBytes)
-          .putShort(mimeBytes.size.toShort())
-          .put(mimeBytes)
-          .array()
+        sendUrisToOutput(uris, output) { frameType, payload, len ->
+          output.writeByte(frameType)
+          output.writeInt(len)
+          if (len > 0) output.write(payload, 0, len)
+          output.flush()
+        }
+        output.writeByte(FRAME_TYPE_DISCONNECT)
+        output.writeInt(0)
+        output.flush()
+      }
+      true
+    } catch (_: IOException) {
+      false
+    }
+  }
 
-        var sentBytes = 0L
-        var endStatus = 0
-        try {
-          writeFrameBlocking(output, FRAME_TYPE_FILE_START, startPayload)
-          runOnUiThread {
-            shareTransferProgress = 0f
-            shareTransferLabel = "Sending ${meta.displayName}…"
-          }
+  private fun sendUrisToOutput(
+    uris: List<Uri>,
+    output: DataOutputStream,
+    writePacket: (Int, ByteArray, Int) -> Unit
+  ) {
+    val buffer = ByteArray(FILE_CHUNK_SIZE)
+    for (uri in uris) {
+      val meta = shareStorage.inspectOutgoingUri(this, uri) ?: continue
+      val transferId = outgoingTransferIdCounter.incrementAndGet()
+      val nameBytes = meta.displayName.toByteArray(StandardCharsets.UTF_8)
+      val mimeBytes = meta.mimeType.toByteArray(StandardCharsets.UTF_8)
+      if (14 + nameBytes.size + 2 + mimeBytes.size > MAX_FILE_START_BYTES) {
+        runOnUiThread { shareStatus = "Filename too long: ${meta.displayName}" }
+        continue
+      }
 
-          val stream = contentResolver.openInputStream(uri)
-            ?: throw IOException("Cannot open ${meta.displayName}")
-          stream.use { input ->
-            while (!stopping) {
-              val read = input.read(buffer)
-              if (read <= 0) break
-              val chunkPayload = ByteArray(4 + read)
-              ByteBuffer.wrap(chunkPayload, 0, 4).order(ByteOrder.BIG_ENDIAN).putInt(transferId)
-              System.arraycopy(buffer, 0, chunkPayload, 4, read)
-              writeFrameBlocking(output, FRAME_TYPE_FILE_CHUNK, chunkPayload)
-              sentBytes += read
-              val frac = if (meta.sizeBytes > 0) sentBytes.toFloat() / meta.sizeBytes.toFloat() else 0.5f
-              runOnUiThread {
-                shareTransferProgress = frac.coerceIn(0f, 1f)
-                shareTransferLabel = "Sending ${meta.displayName} (${ShareStorageHelper.formatBytes(sentBytes)})…"
-              }
+      val startPayload = ByteBuffer.allocate(14 + nameBytes.size + 2 + mimeBytes.size)
+        .order(ByteOrder.BIG_ENDIAN)
+        .putInt(transferId)
+        .putLong(meta.sizeBytes)
+        .putShort(nameBytes.size.toShort())
+        .put(nameBytes)
+        .putShort(mimeBytes.size.toShort())
+        .put(mimeBytes)
+        .array()
+
+      var sentBytes = 0L
+      var endStatus = 0
+      try {
+        writePacket(FRAME_TYPE_FILE_START, startPayload, startPayload.size)
+        runOnUiThread {
+          shareTransferProgress = 0f
+          shareTransferLabel = "Sending ${meta.displayName}…"
+        }
+
+        val stream = contentResolver.openInputStream(uri)
+          ?: throw IOException("Cannot open ${meta.displayName}")
+        stream.use { input ->
+          while (!stopping) {
+            val read = input.read(buffer)
+            if (read <= 0) break
+            val chunkPayload = ByteArray(4 + read)
+            ByteBuffer.wrap(chunkPayload, 0, 4).order(ByteOrder.BIG_ENDIAN).putInt(transferId)
+            System.arraycopy(buffer, 0, chunkPayload, 4, read)
+            writePacket(FRAME_TYPE_FILE_CHUNK, chunkPayload, chunkPayload.size)
+            sentBytes += read
+            val frac = if (meta.sizeBytes > 0) sentBytes.toFloat() / meta.sizeBytes.toFloat() else 0.5f
+            runOnUiThread {
+              shareTransferProgress = frac.coerceIn(0f, 1f)
+              shareTransferLabel = "Sending ${meta.displayName} (${ShareStorageHelper.formatBytes(sentBytes)})…"
             }
           }
-          runOnUiThread {
-            shareTransferProgress = null
-            shareTransferLabel = ""
-            shareStatus = "Sent ${meta.displayName} (${ShareStorageHelper.formatBytes(sentBytes)}) to laptop."
-          }
-        } catch (exception: Exception) {
-          endStatus = 1
-          runOnUiThread {
-            shareTransferProgress = null
-            shareTransferLabel = ""
-            shareStatus = "Failed to send ${meta.displayName}: ${exception.message ?: "error"}"
-          }
-        } finally {
-          val endPayload = ByteBuffer.allocate(5).order(ByteOrder.BIG_ENDIAN)
-            .putInt(transferId)
-            .put(endStatus.toByte())
-            .array()
-          runCatching { writeFrameBlocking(output, FRAME_TYPE_FILE_END, endPayload) }
         }
+        runOnUiThread {
+          shareTransferProgress = null
+          shareTransferLabel = ""
+          shareStatus = "Sent ${meta.displayName} (${ShareStorageHelper.formatBytes(sentBytes)}) to laptop."
+        }
+      } catch (exception: Exception) {
+        endStatus = 1
+        runOnUiThread {
+          shareTransferProgress = null
+          shareTransferLabel = ""
+          shareStatus = "Failed to send ${meta.displayName}: ${exception.message ?: "error"}"
+        }
+      } finally {
+        val endPayload = ByteBuffer.allocate(5).order(ByteOrder.BIG_ENDIAN)
+          .putInt(transferId)
+          .put(endStatus.toByte())
+          .array()
+        runCatching { writePacket(FRAME_TYPE_FILE_END, endPayload, endPayload.size) }
       }
     }
   }
@@ -1703,6 +1787,7 @@ class MainActivity : ComponentActivity() {
     const val PREF_THEME = "theme"
     const val PREF_ONBOARDING_SEEN = "onboarding_seen"
     const val PORT = 39081
+    const val REVERSE_SHARE_PORT = 39084
     const val HELLO = "HELLO ASHARE/1"
     const val CONNECTED = "CONNECTED ASHARE/1"
     const val FRAME_TYPE_VIDEO_CONFIG = 0x01

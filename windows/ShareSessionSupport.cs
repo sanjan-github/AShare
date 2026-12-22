@@ -1,6 +1,8 @@
 using System.Buffers.Binary;
 using System.Collections.Concurrent;
 using System.IO;
+using System.Net;
+using System.Net.Sockets;
 using System.Text;
 using System.Threading.Channels;
 
@@ -635,5 +637,245 @@ internal sealed class ShareTransferCoordinator
         BinaryPrimitives.WriteInt32BigEndian(payload.AsSpan(0, 4), transferId);
         payload[4] = status;
         return payload;
+    }
+
+    public static async Task AdbPushFilesAsync(
+        string serial,
+        IReadOnlyList<string> filePaths,
+        Action<ShareTransferProgress>? onProgress,
+        CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(serial))
+        {
+            throw new InvalidOperationException("No connected phone was found.");
+        }
+
+        await AdbClient.RunAdbAsync("-s", serial, "shell", "mkdir", "-p", "/sdcard/Download/AShare");
+        foreach (var path in filePaths)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (string.IsNullOrWhiteSpace(path) || Directory.Exists(path) || !File.Exists(path))
+            {
+                continue;
+            }
+
+            var info = new FileInfo(path);
+            var safeName = ShareProtocol.SanitizeFileName(info.Name);
+            var remotePath = $"/sdcard/Download/AShare/{safeName}";
+            onProgress?.Invoke(new ShareTransferProgress("Sending", safeName, 0, info.Length, false));
+
+            await AdbClient.RunAdbAsync("-s", serial, "push", path, remotePath);
+            try
+            {
+                await AdbClient.RunAdbAsync(
+                    "-s",
+                    serial,
+                    "shell",
+                    "am",
+                    "broadcast",
+                    "-a",
+                    "android.intent.action.MEDIA_SCANNER_SCAN_FILE",
+                    "-d",
+                    $"file:///sdcard/Download/AShare/{Uri.EscapeDataString(safeName)}");
+            }
+            catch
+            {
+                // Ignore non-fatal media scan failure.
+            }
+
+            onProgress?.Invoke(new ShareTransferProgress("Sent", safeName, info.Length, info.Length, true));
+        }
+    }
+}
+
+/// <summary>
+/// Accepts reverse-forwarded ADB Share connections (port 39084) from Android Share sheet / picker during Control Phone or Music Share.
+/// </summary>
+internal sealed class ReverseShareReceiver
+{
+    public const int AndroidReversePort = 39084;
+    private const string Hello = "HELLO ASHARE/1";
+    private const string Connected = "CONNECTED ASHARE/1";
+
+    private readonly SemaphoreSlim lifecycleLock = new(1, 1);
+    private readonly ShareTransferCoordinator coordinator = new();
+    private TcpListener? listener;
+    private CancellationTokenSource? cts;
+    private string? activeSerial;
+
+    public event Action<string>? ClipboardTextReceived;
+    public event Action<ShareTransferProgress>? FileTransferProgress;
+    public event Action<ReceivedShareItem>? FileReceived;
+    public event Action<string>? ShareError;
+
+    public async Task StartAsync(string serial)
+    {
+        if (string.IsNullOrWhiteSpace(serial))
+        {
+            return;
+        }
+
+        await lifecycleLock.WaitAsync();
+        try
+        {
+            await StopCoreAsync();
+
+            var tcp = new TcpListener(IPAddress.Loopback, 0);
+            tcp.Start();
+            var localPort = ((IPEndPoint)tcp.LocalEndpoint).Port;
+
+            try
+            {
+                await AdbClient.RunAdbAsync("-s", serial, "reverse", $"tcp:{AndroidReversePort}", $"tcp:{localPort}");
+            }
+            catch
+            {
+                tcp.Stop();
+                throw;
+            }
+
+            listener = tcp;
+            activeSerial = serial;
+            cts = new CancellationTokenSource();
+            _ = AcceptLoopAsync(tcp, cts.Token);
+        }
+        finally
+        {
+            lifecycleLock.Release();
+        }
+    }
+
+    public async Task StopAsync()
+    {
+        await lifecycleLock.WaitAsync();
+        try
+        {
+            await StopCoreAsync();
+        }
+        finally
+        {
+            lifecycleLock.Release();
+        }
+    }
+
+    private async Task StopCoreAsync()
+    {
+        coordinator.AbortAllIncoming();
+        try { cts?.Cancel(); } catch (ObjectDisposedException) { }
+        try { listener?.Stop(); } catch (SocketException) { }
+        listener = null;
+        cts?.Dispose();
+        cts = null;
+
+        var serial = activeSerial;
+        activeSerial = null;
+        if (!string.IsNullOrWhiteSpace(serial))
+        {
+            try
+            {
+                await AdbClient.RunAdbAsync("-s", serial, "reverse", "--remove", $"tcp:{AndroidReversePort}");
+            }
+            catch
+            {
+                // Device may already be disconnected.
+            }
+        }
+    }
+
+    private async Task AcceptLoopAsync(TcpListener tcp, CancellationToken token)
+    {
+        try
+        {
+            while (!token.IsCancellationRequested)
+            {
+                var client = await tcp.AcceptTcpClientAsync(token);
+                client.NoDelay = true;
+                _ = HandleClientAsync(client, token);
+            }
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        catch (ObjectDisposedException) { }
+        catch (SocketException) { }
+    }
+
+    private async Task HandleClientAsync(TcpClient client, CancellationToken token)
+    {
+        using (client)
+        await using (var stream = client.GetStream())
+        {
+            try
+            {
+                var line = await ReadLineUtf8Async(stream, token);
+                if (line != Hello)
+                {
+                    return;
+                }
+
+                var reply = Encoding.UTF8.GetBytes($"{Hello}\n{Connected}\n");
+                await stream.WriteAsync(reply, token);
+                await stream.FlushAsync(token);
+
+                var header = new byte[5];
+                while (!token.IsCancellationRequested)
+                {
+                    await stream.ReadExactlyAsync(header, token);
+                    var frameType = header[0];
+                    var payloadLength = BinaryPrimitives.ReadInt32BigEndian(header.AsSpan(1, 4));
+                    if (payloadLength < 0 || payloadLength > 16 * 1024 * 1024)
+                    {
+                        return;
+                    }
+
+                    byte[]? payload = null;
+                    if (payloadLength > 0)
+                    {
+                        payload = new byte[payloadLength];
+                        await stream.ReadExactlyAsync(payload, token);
+                    }
+
+                    if (frameType == 0x03) // PING
+                    {
+                        var pong = new byte[] { 0x04, 0, 0, 0, 0 };
+                        await stream.WriteAsync(pong, token);
+                        await stream.FlushAsync(token);
+                    }
+                    else if (ShareProtocol.IsShareFrame(frameType))
+                    {
+                        coordinator.EnqueueIncomingFrame(
+                            frameType,
+                            payload,
+                            text => ClipboardTextReceived?.Invoke(text),
+                            progress => FileTransferProgress?.Invoke(progress),
+                            item => FileReceived?.Invoke(item),
+                            err => ShareError?.Invoke(err));
+                    }
+                    else if (frameType == 0x05) // DISCONNECT
+                    {
+                        return;
+                    }
+                }
+            }
+            catch (EndOfStreamException) { }
+            catch (OperationCanceledException) { }
+            catch (IOException) { }
+            catch (SocketException) { }
+        }
+    }
+
+    private static async Task<string?> ReadLineUtf8Async(Stream stream, CancellationToken token)
+    {
+        var bytes = new List<byte>(64);
+        var single = new byte[1];
+        while (true)
+        {
+            var read = await stream.ReadAsync(single, token);
+            if (read == 0)
+            {
+                return bytes.Count == 0 ? null : Encoding.UTF8.GetString(bytes.ToArray());
+            }
+            if (single[0] == (byte)'\n') break;
+            if (single[0] != (byte)'\r') bytes.Add(single[0]);
+        }
+        return Encoding.UTF8.GetString(bytes.ToArray());
     }
 }
