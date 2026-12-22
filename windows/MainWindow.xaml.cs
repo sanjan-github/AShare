@@ -34,6 +34,7 @@ public partial class MainWindow : Window
         public int PreferredFps { get; set; } = 60;
         public byte PreferredAudioRoute { get; set; } = 0;
         public bool OnboardingDismissed { get; set; }
+        public string ControlPhoneEdge { get; set; } = "right";
     }
 
     private sealed record ThemePalette(
@@ -107,6 +108,7 @@ public partial class MainWindow : Window
     private readonly WifiPhoneHost wifiHost = new();
     private readonly ScrcpyInstaller scrcpyInstaller = new();
     private readonly ScrcpyController scrcpyController = new();
+    private readonly SeamlessPhoneControlBridge seamlessBridge = new();
     private IReadOnlyList<AdbDevice> knownControlDevices = Array.Empty<AdbDevice>();
     private AppSettings settings = new();
     private string currentMode = ModeSecondScreen;
@@ -168,23 +170,19 @@ public partial class MainWindow : Window
             SyncAudioRouteRadio(mode);
             UpdateSessionBar();
         });
-        scrcpyController.SessionEnded += error => Dispatcher.BeginInvoke(() =>
+        scrcpyController.SessionEnded += error => Dispatcher.BeginInvoke(() => HandleControlSessionEnded(error));
+        seamlessBridge.SessionEnded += error => Dispatcher.BeginInvoke(() => HandleControlSessionEnded(error));
+        seamlessBridge.PhoneFocusChanged += controllingPhone => Dispatcher.BeginInvoke(() =>
         {
-            SetControlUiRunning(false);
-            if (!string.IsNullOrWhiteSpace(error))
+            if (!seamlessBridge.IsRunning)
             {
-                ControlStatus.Text = error;
-                MainStatus.Text = error;
+                return;
             }
-            else
-            {
-                ControlStatus.Text = "Phone control stopped.";
-                if (!phoneConnection.IsConnected && !wifiHost.IsConnected)
-                {
-                    MainStatus.Text = "Ready — scan the QR code or connect a USB cable.";
-                }
-            }
-            UpdateSessionBar();
+            var edgeName = GetSelectedPhoneEdge() == PhoneScreenEdge.Right ? "right" : "left";
+            var returnDirection = GetSelectedPhoneEdge() == PhoneScreenEdge.Right ? "left" : "right";
+            ControlStatus.Text = controllingPhone
+                ? $"Controlling phone — move mouse {returnDirection} off your phone edge to return to Windows."
+                : $"Seamless control ready — move mouse past the {edgeName} edge of Windows to jump to your phone.";
         });
         Closing += MainWindow_Closing;
     }
@@ -236,6 +234,15 @@ public partial class MainWindow : Window
             SyncAudioRouteRadio(settings.PreferredAudioRoute);
             RememberChoiceCheckBox.IsChecked = settings.RememberLastMode;
             FirstLaunchGuideCard.Visibility = settings.OnboardingDismissed ? Visibility.Collapsed : Visibility.Visible;
+            if (string.Equals(settings.ControlPhoneEdge, "left", StringComparison.OrdinalIgnoreCase))
+            {
+                ControlEdgeLeftRadio.IsChecked = true;
+            }
+            else
+            {
+                ControlEdgeRightRadio.IsChecked = true;
+            }
+            UpdateControlModeHint();
 
             var initialMode = settings.RememberLastMode && settings.DefaultMode == ModeControlPhone
                 ? ModeControlPhone
@@ -270,10 +277,12 @@ public partial class MainWindow : Window
         UpdateSessionBar();
     }
 
+    private bool IsAnyPhoneControlRunning => scrcpyController.IsRunning || seamlessBridge.IsRunning;
+
     private void UpdateSessionBar()
     {
         var screenConnected = phoneConnection.IsConnected || wifiHost.IsConnected;
-        var controlRunning = scrcpyController.IsRunning;
+        var controlRunning = IsAnyPhoneControlRunning;
         if (!screenConnected && !controlRunning)
         {
             SessionBar.Visibility = Visibility.Collapsed;
@@ -490,9 +499,10 @@ public partial class MainWindow : Window
                 await wifiHost.StopStreamingAsync();
                 WifiStatus.Text = "Wi-Fi session disconnected. Scan the QR code or enter the pairing code.";
             }
-            if (scrcpyController.IsRunning)
+            if (IsAnyPhoneControlRunning)
             {
                 await scrcpyController.StopAsync();
+                await seamlessBridge.StopAsync();
                 SetControlUiRunning(false);
                 ControlStatus.Text = "Phone control stopped.";
             }
@@ -633,6 +643,70 @@ public partial class MainWindow : Window
         UpdateSessionBar();
     }
 
+    private PhoneScreenEdge GetSelectedPhoneEdge() =>
+        ControlEdgeLeftRadio?.IsChecked == true ? PhoneScreenEdge.Left : PhoneScreenEdge.Right;
+
+    private void UpdateControlModeHint()
+    {
+        if (ControlEdgePanel is null || ControlAltHint is null)
+        {
+            return;
+        }
+
+        var isInputOnly = ControlModeInputOnlyRadio?.IsChecked == true;
+        ControlEdgePanel.Visibility = isInputOnly ? Visibility.Visible : Visibility.Collapsed;
+        if (isInputOnly)
+        {
+            var edgeName = GetSelectedPhoneEdge() == PhoneScreenEdge.Right ? "right" : "left";
+            var returnDirection = GetSelectedPhoneEdge() == PhoneScreenEdge.Right ? "left" : "right";
+            ControlAltHint.Text =
+                $"Seamless cursor: move your mouse past the {edgeName} edge of Windows to control your phone, and move {returnDirection} off your phone edge to return — no Alt key needed.";
+        }
+        else
+        {
+            ControlAltHint.Text =
+                "Move your mouse freely in and out of the phone window to control and drag without pressing Alt (Shift + Right-click for Back).";
+        }
+    }
+
+    private void ControlModeRadio_Checked(object sender, RoutedEventArgs e)
+    {
+        UpdateControlModeHint();
+    }
+
+    private void ControlEdgeRadio_Checked(object sender, RoutedEventArgs e)
+    {
+        if (!IsLoaded || isApplyingSettingsUi)
+        {
+            return;
+        }
+
+        var edge = GetSelectedPhoneEdge();
+        settings.ControlPhoneEdge = edge == PhoneScreenEdge.Left ? "left" : "right";
+        SaveSettings();
+        seamlessBridge.SetEdge(edge);
+        UpdateControlModeHint();
+    }
+
+    private void HandleControlSessionEnded(string? error)
+    {
+        SetControlUiRunning(false);
+        if (!string.IsNullOrWhiteSpace(error))
+        {
+            ControlStatus.Text = error;
+            MainStatus.Text = error;
+        }
+        else
+        {
+            ControlStatus.Text = "Phone control stopped.";
+            if (!phoneConnection.IsConnected && !wifiHost.IsConnected)
+            {
+                MainStatus.Text = "Ready — scan the QR code or connect a USB cable.";
+            }
+        }
+        UpdateSessionBar();
+    }
+
     private void SetControlUiRunning(bool running)
     {
         StartControlButton.IsEnabled = !running;
@@ -682,7 +756,7 @@ public partial class MainWindow : Window
 
             ControlDeviceCombo.SelectedItem = selectedItem;
 
-            if (!scrcpyController.IsRunning)
+            if (!IsAnyPhoneControlRunning)
             {
                 if (devices.Count == 0)
                 {
@@ -704,7 +778,7 @@ public partial class MainWindow : Window
         }
         catch (Exception exception) when (exception is IOException or TimeoutException or Win32Exception)
         {
-            if (!scrcpyController.IsRunning)
+            if (!IsAnyPhoneControlRunning)
             {
                 ControlStatus.Text = exception.Message;
             }
@@ -754,12 +828,23 @@ public partial class MainWindow : Window
                 Dispatcher.BeginInvoke(() => ControlStatus.Text = msg));
 
             ControlStatus.Text = "Starting phone control…";
-            await scrcpyController.StartAsync(scrcpyExe, selectedDevice.Serial, mode);
+            if (mode == ScrcpyControlMode.MouseAndKeyboardOnly)
+            {
+                var edge = GetSelectedPhoneEdge();
+                await seamlessBridge.StartAsync(scrcpyExe, selectedDevice.Serial, edge);
+                var edgeName = edge == PhoneScreenEdge.Right ? "right" : "left";
+                var returnDirection = edge == PhoneScreenEdge.Right ? "left" : "right";
+                ControlStatus.Text =
+                    $"Seamless control ready — move mouse past the {edgeName} edge of Windows to jump to your phone (move {returnDirection} to return).";
+            }
+            else
+            {
+                await scrcpyController.StartAsync(scrcpyExe, selectedDevice.Serial, mode);
+                ControlStatus.Text =
+                    "Mirroring & controlling phone — move mouse freely in and out of the phone window without pressing Alt.";
+            }
 
             SetControlUiRunning(true);
-            ControlStatus.Text = mode == ScrcpyControlMode.MouseAndKeyboardOnly
-                ? "Controlling phone (Mouse & Keyboard only) — click inside the control window to type/move, press Alt to release your mouse."
-                : "Mirroring & controlling phone — press Alt to release your mouse back to Windows.";
             MainStatus.Text = ControlStatus.Text;
             UpdateSessionBar();
         }
@@ -777,6 +862,7 @@ public partial class MainWindow : Window
     {
         StopControlButton.IsEnabled = false;
         await scrcpyController.StopAsync();
+        await seamlessBridge.StopAsync();
         SetControlUiRunning(false);
         ControlStatus.Text = "Phone control stopped.";
         if (!phoneConnection.IsConnected && !wifiHost.IsConnected)
@@ -1074,6 +1160,7 @@ public partial class MainWindow : Window
         SystemEvents.UserPreferenceChanged -= SystemEvents_UserPreferenceChanged;
         var wasStreaming = phoneConnection.IsConnected || wifiHost.IsConnected;
         await scrcpyController.StopAsync();
+        await seamlessBridge.StopAsync();
         await phoneConnection.DisconnectAsync();
         await wifiHost.StopHostingAsync();
         if (wasStreaming)

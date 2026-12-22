@@ -59,7 +59,7 @@
 
 - [x] Extract shared `AdbClient` (`adb.exe` runner, device parser, Android 11+ wireless `pair` and `connect`) and refactor `UsbPhoneConnection` to reuse it.
 - [x] Add `ScrcpyInstaller` for on-demand SHA-256 verified `Genymobile/scrcpy` `v5.1` setup into `%LocalAppData%\AShare\scrcpy\v5.1`.
-- [x] Add `ScrcpyController` supporting Mirror + Control (`--keyboard=uhid --mouse=uhid`) and Mouse & Keyboard only (`--no-video --no-audio --keyboard=uhid --mouse=uhid`), friendly Xiaomi/ADB error translation, and clean exit cleanup.
+- [x] Add `ScrcpyController` supporting Mirror + Control (`--mouse=sdk --mouse-bind=++++:bhsn --keyboard=uhid`, seamless cursor exit/entry with no `Alt` lock) and `SeamlessPhoneControlBridge` for Mouse & Keyboard only (extended-screen-style Windows edge cursor & UHID keyboard handoff over `scrcpy-server` without `Alt`), friendly Xiaomi/ADB error translation, and clean exit cleanup.
 - [x] Add the **Control your phone** card, `Alt` mouse-release tip, and collapsible **Wireless debugging** UI (with public Wi-Fi warning) to `MainWindow`, plus `THIRD_PARTY_NOTICES.md` attribution.
 - [x] Confirm Control Phone mode (Mirror + Control, Mouse & Keyboard only, `Alt` mouse release, Stop cleanup, and USB / Wireless debugging) on the owner's phone. Owner confirmed it works very well.
 

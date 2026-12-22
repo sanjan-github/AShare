@@ -54,9 +54,12 @@ AShare turns your Android phone into a low-latency **Second Screen** for Windows
 ## 4. Using Control Phone (Mouse & Keyboard)
 
 1. Switch to **Control Phone** on Windows.
-2. Pick **Mirror + Control** (phone screen window + mouse/keyboard) or **Mouse & Keyboard only** (virtual UHID mouse & keyboard directly on the phone screen).
-3. Select your device (USB or Wireless debugging) and click **Start control**. On first use, AShare downloads and SHA-256-verifies `scrcpy` v5.1 into `%LocalAppData%\AShare\scrcpy\v5.1`.
-4. Click inside the control window to send input; press **`Alt`** to release the cursor back to Windows.
+2. Pick **Mirror + Control** (phone screen window + seamless mouse/keyboard) or **Mouse & Keyboard only** (virtual UHID mouse & keyboard directly on your phone screen with screen-edge handoff).
+3. If using **Mouse & Keyboard only**, pick **Phone side** (**Right edge** or **Left edge** of your Windows screen).
+4. Select your device (USB or Wireless debugging) and click **Start control**. On first use, AShare downloads and SHA-256-verifies `scrcpy` v5.1 into `%LocalAppData%\AShare\scrcpy\v5.1`.
+5. **No `Alt` key needed:**
+   - In **Mirror + Control**, move your mouse freely into and out of the phone window to click, drag, scroll, and type (`Shift + Right-click` triggers Android Back).
+   - In **Mouse & Keyboard only**, move your mouse past the chosen Windows screen edge to jump onto your phone screen, and move it back across the matching edge to return seamlessly to Windows (`Ctrl + Alt + Esc` also returns immediately if needed).
 5. **Wireless debugging (Android 11+):** Expand **Wireless debugging**, pair once with the pairing IP:port + 6-digit code shown on your phone, then connect using the main Wireless debugging IP:port. **Security warning:** Only enable Wireless debugging on trusted private Wi-Fi and turn it off before joining public Wi-Fi.
 
 ---

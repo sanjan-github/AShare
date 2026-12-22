@@ -11,7 +11,7 @@ internal enum ScrcpyControlMode
 }
 
 /// <summary>
-/// Manages launching, monitoring, and stopping scrcpy in UHID phone-control modes.
+/// Manages launching, monitoring, and stopping scrcpy in Mirror + Control mode.
 /// </summary>
 internal sealed class ScrcpyController
 {
@@ -65,9 +65,15 @@ internal sealed class ScrcpyController
             {
                 startInfo.ArgumentList.Add("--no-video");
                 startInfo.ArgumentList.Add("--no-audio");
+                startInfo.ArgumentList.Add("--mouse=uhid");
+            }
+            else
+            {
+                // SDK mouse with ++++:bhsn lets the Windows cursor cross seamlessly in and out of the window with no Alt lock.
+                startInfo.ArgumentList.Add("--mouse=sdk");
+                startInfo.ArgumentList.Add("--mouse-bind=++++:bhsn");
             }
             startInfo.ArgumentList.Add("--keyboard=uhid");
-            startInfo.ArgumentList.Add("--mouse=uhid");
             startInfo.ArgumentList.Add("--window-title");
             startInfo.ArgumentList.Add("AShare — Control Phone");
 

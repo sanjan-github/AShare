@@ -186,9 +186,17 @@
                          Margin="0,5,0,13" FontSize="13" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap"/>
               <StackPanel Orientation="Horizontal" Margin="0,0,0,13">
                 <RadioButton x:Name="ControlModeMirrorRadio" Content="Mirror + Control" GroupName="ControlMode"
-                             IsChecked="True" Margin="0,0,21,0" TabIndex="8"/>
+                             IsChecked="True" Checked="ControlModeRadio_Checked" Margin="0,0,21,0" TabIndex="8"/>
                 <RadioButton x:Name="ControlModeInputOnlyRadio" Content="Mouse &amp; Keyboard only" GroupName="ControlMode"
-                             TabIndex="9"/>
+                             Checked="ControlModeRadio_Checked" TabIndex="9"/>
+              </StackPanel>
+              <StackPanel x:Name="ControlEdgePanel" Orientation="Horizontal" Margin="0,0,0,13" Visibility="Collapsed">
+                <TextBlock Text="Phone side:" VerticalAlignment="Center" FontSize="13"
+                           Foreground="{DynamicResource TextMutedBrush}" Margin="0,0,13,0"/>
+                <RadioButton x:Name="ControlEdgeRightRadio" Content="Right edge" GroupName="ControlEdge"
+                             IsChecked="True" Checked="ControlEdgeRadio_Checked" Margin="0,0,21,0"/>
+                <RadioButton x:Name="ControlEdgeLeftRadio" Content="Left edge" GroupName="ControlEdge"
+                             Checked="ControlEdgeRadio_Checked"/>
               </StackPanel>
               <Grid Margin="0,0,0,13">
                 <Grid.ColumnDefinitions>
@@ -207,7 +215,7 @@
                         IsEnabled="False" TabIndex="13"/>
               </StackPanel>
               <TextBlock x:Name="ControlAltHint"
-                         Text="Tip: Click inside the phone control window to capture mouse &amp; keyboard. Press Alt to release your mouse back to Windows."
+                         Text="Move your mouse freely in and out of the phone window to control and drag without pressing Alt (Shift + Right-click for Back)."
                          Margin="0,13,0,0" FontSize="12" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap"/>
 
               <Expander x:Name="WirelessDebugExpander" Header="Wireless debugging (Android 11+)"
