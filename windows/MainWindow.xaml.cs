@@ -1116,7 +1116,7 @@ public partial class MainWindow : Window
     {
         if (devices.Count == 0)
         {
-            target.Text = "No phone found yet. Plug in USB or connect over Wireless debugging, then click Refresh.";
+            target.Text = "No phone found yet. Connect by USB, or open Advanced connection to pair without a cable. Then click Refresh.";
         }
         else if (devices.Any(d => d.State == "unauthorized"))
         {
@@ -1143,7 +1143,7 @@ public partial class MainWindow : Window
         var selectedDevice = knownControlDevices.FirstOrDefault(d => d.Serial == selectedSerial);
         if (selectedDevice is null)
         {
-            statusTarget.Text = "No phone found. Connect a USB cable (set to File Transfer) or connect over Wireless debugging, and make sure USB debugging is turned on in Developer options.";
+            statusTarget.Text = "No phone found. Connect by USB, or open Advanced connection to pair without a cable. For USB, turn on USB debugging in your phone's Developer options.";
             return null;
         }
 
@@ -1901,7 +1901,7 @@ public partial class MainWindow : Window
         var selectedDevice = knownControlDevices.FirstOrDefault(d => d.Serial == selectedSerial);
         if (selectedDevice is null)
         {
-            ControlStatus.Text = "No phone found. Connect a USB cable (set to File Transfer) or connect over Wireless debugging, and make sure USB debugging is turned on in Developer options.";
+            ControlStatus.Text = "No phone found. Connect by USB, or open Advanced connection to pair without a cable. For USB, turn on USB debugging in your phone's Developer options.";
             return;
         }
 

@@ -15,22 +15,40 @@ $env:DOTNET_CLI_HOME = Join-Path $repoRoot '.dotnet-home'
 $env:DOTNET_SKIP_FIRST_TIME_EXPERIENCE = '1'
 
 $csproj = Join-Path $repoRoot 'windows\AShare.Windows.csproj'
+$serviceCsproj = Join-Path $repoRoot 'windows\service\AShare.Service.csproj'
 $distDir = Join-Path $repoRoot 'dist'
 $publishDir = Join-Path $distDir 'publish'
+
+Write-Host 'Restoring AShare.Service for Windows x64...'
+& $dotnet restore $serviceCsproj --runtime win-x64
+if ($LASTEXITCODE -ne 0) {
+    throw "AShare.Service restore failed with exit code $LASTEXITCODE"
+}
 
 if (Test-Path $publishDir) {
     Remove-Item -LiteralPath $publishDir -Recurse -Force
 }
 New-Item -ItemType Directory -Force -Path $publishDir | Out-Null
 
-Write-Host 'Publishing AShare.Windows (framework-dependent)...'
+Write-Host 'Publishing AShare.Windows (self-contained for Windows x64)...'
 & $dotnet publish $csproj `
     --configuration Release `
-    --self-contained false `
-    --no-restore `
+    --runtime win-x64 `
+    --self-contained true `
     --output $publishDir
 if ($LASTEXITCODE -ne 0) {
     throw "dotnet publish failed with exit code $LASTEXITCODE"
+}
+
+$servicePublishDir = Join-Path $publishDir 'service'
+Write-Host 'Publishing AShare.Service (self-contained for Windows x64)...'
+& $dotnet publish $serviceCsproj `
+    --configuration Release `
+    --runtime win-x64 `
+    --self-contained true `
+    --output $servicePublishDir
+if ($LASTEXITCODE -ne 0) {
+    throw "AShare.Service publish failed with exit code $LASTEXITCODE"
 }
 
 $requiredPaths = @(

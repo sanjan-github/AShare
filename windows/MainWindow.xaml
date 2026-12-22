@@ -91,14 +91,14 @@
                 <ColumnDefinition Width="*"/>
                 <ColumnDefinition Width="Auto"/>
               </Grid.ColumnDefinitions>
-              <TextBlock Grid.Column="0" Text="Quick guide" FontSize="21" FontWeight="SemiBold" VerticalAlignment="Center"/>
+              <TextBlock Grid.Column="0" Text="Start with Second Screen" FontSize="21" FontWeight="SemiBold" VerticalAlignment="Center"/>
               <Button x:Name="DismissGuideButton" Grid.Column="1" Content="Got it"
                       Click="DismissGuideButton_Click" Padding="10,5" FontSize="12"/>
             </Grid>
             <TextBlock FontSize="13" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap" Margin="0,0,0,5"
-                       Text="1. Second Screen extends your Windows desktop onto your phone over Wi-Fi QR or USB."/>
+                       Text="Recommended: choose Second Screen, then scan the Windows QR code on your phone. Both devices must use the same Wi-Fi or hotspot. No USB setup is needed."/>
             <TextBlock FontSize="13" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap" Margin="0,0,0,5"
-                       Text="2. Control Phone lets your laptop mouse and keyboard drive your phone over USB or Wireless debugging."/>
+                       Text="Control Phone lets your laptop mouse and keyboard use your phone. USB is the simplest connection; wireless setup is under Advanced connection."/>
             <TextBlock FontSize="13" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap" Margin="0,0,0,5"
                        Text="3. Music Share streams phone audio to your laptop speakers and controls playback."/>
             <TextBlock FontSize="13" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap" Margin="0,0,0,5"
@@ -201,14 +201,17 @@
             <StackPanel>
               <TextBlock Text="Control your phone" FontSize="21" FontWeight="SemiBold"/>
               <TextBlock x:Name="ControlStatus"
-                         Text="Use your laptop mouse and keyboard on your phone over USB or Wireless debugging."
+                         Text="Choose how you want to use your phone. Connect by USB, or open Advanced connection for wireless setup."
                          Margin="0,5,0,13" FontSize="13" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap"/>
               <StackPanel Margin="0,0,0,13">
-                <RadioButton x:Name="ControlModeMirrorRadio" Content="Mirror + Control (no Alt)" GroupName="ControlMode"
+                <RadioButton x:Name="ControlModeMirrorRadio" Content="Show phone screen and control it" GroupName="ControlMode"
+                             ToolTip="Show your phone in a window. Move the mouse between the phone and Windows."
                              IsChecked="True" Checked="ControlModeRadio_Checked" Margin="0,0,0,8" TabIndex="10"/>
-                <RadioButton x:Name="ControlModeAltCaptureRadio" Content="Mouse &amp; Keyboard only (Alt capture)" GroupName="ControlMode"
+                <RadioButton x:Name="ControlModeAltCaptureRadio" Content="Control phone in a separate window" GroupName="ControlMode"
+                             ToolTip="Control the phone in a separate window. Press Alt to return the mouse to Windows."
                              Checked="ControlModeRadio_Checked" Margin="0,0,0,8" TabIndex="11"/>
-                <RadioButton x:Name="ControlModeInputOnlyRadio" Content="Mouse &amp; Keyboard only (Seamless edge)" GroupName="ControlMode"
+                <RadioButton x:Name="ControlModeInputOnlyRadio" Content="Move mouse between PC and phone" GroupName="ControlMode"
+                             ToolTip="Move the mouse past a PC screen edge to enter or leave the phone."
                              Checked="ControlModeRadio_Checked" TabIndex="12"/>
               </StackPanel>
               <StackPanel x:Name="ControlEdgePanel" Margin="0,0,0,13" Visibility="Collapsed">
@@ -257,16 +260,18 @@
                          Text="Move your mouse freely in and out of the phone window to control and drag without pressing Alt (Shift + Right-click for Back)."
                          Margin="0,13,0,0" FontSize="12" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap"/>
 
-              <Expander x:Name="WirelessDebugExpander" Header="Wireless debugging (Android 11+)"
+              <Expander x:Name="WirelessDebugExpander" Header="Advanced connection: connect without USB"
                         Margin="0,13,0,0" FontSize="13" IsExpanded="False" TabIndex="17">
                 <StackPanel Margin="0,8,0,0">
+                  <TextBlock Text="For Android 11 or later. On your phone, open Settings → Developer options → Wireless debugging. Keep it on only while using AShare on a trusted private network."
+                             FontSize="12" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap" Margin="0,0,0,10"/>
                   <Border Background="{DynamicResource WarningBgBrush}"
                           BorderBrush="{DynamicResource WarningBorderBrush}"
                           BorderThickness="1" CornerRadius="8" Padding="10" Margin="0,0,0,13">
                     <TextBlock FontSize="12" Foreground="{DynamicResource WarningTextBrush}" TextWrapping="Wrap"
                                Text="Security warning: Only enable Wireless debugging on trusted private Wi-Fi. Turn it off before joining public Wi-Fi."/>
                   </Border>
-                  <TextBlock Text="Pair once (from &quot;Pair device with pairing code&quot;):"
+                  <TextBlock Text="Step 1: Pair your phone. On Android, choose &quot;Pair device with pairing code.&quot; Enter the address and code shown there:"
                              FontSize="12" Foreground="{DynamicResource TextMutedBrush}" Margin="0,0,0,5"/>
                   <Grid Margin="0,0,0,13">
                     <Grid.ColumnDefinitions>
@@ -277,13 +282,13 @@
                       <ColumnDefinition Width="Auto"/>
                     </Grid.ColumnDefinitions>
                     <TextBox x:Name="WirelessPairEndpointBox" Grid.Column="0" TabIndex="15"
-                             ToolTip="Pairing IP:port (for example 192.168.1.42:37123)"/>
+                             ToolTip="Address shown beside Pair device with pairing code"/>
                     <TextBox x:Name="WirelessPairCodeBox" Grid.Column="2" MaxLength="6" TabIndex="16"
                              ToolTip="6-digit pairing code"/>
                     <Button x:Name="PairWirelessButton" Grid.Column="4" Content="Pair"
                             Click="PairWirelessButton_Click" TabIndex="17"/>
                   </Grid>
-                  <TextBlock Text="Connect (IP:port on main Wireless debugging screen):"
+                  <TextBlock Text="Step 2: Connect. Return to the main Wireless debugging screen. Enter its address and port:"
                              FontSize="12" Foreground="{DynamicResource TextMutedBrush}" Margin="0,0,0,5"/>
                   <Grid>
                     <Grid.ColumnDefinitions>
@@ -292,7 +297,7 @@
                       <ColumnDefinition Width="Auto"/>
                     </Grid.ColumnDefinitions>
                     <TextBox x:Name="WirelessConnectEndpointBox" Grid.Column="0" TabIndex="18"
-                             ToolTip="Connection IP:port (for example 192.168.1.42:41235)"/>
+                             ToolTip="Address and port shown on the main Wireless debugging screen"/>
                     <Button x:Name="ConnectWirelessButton" Grid.Column="2" Content="Connect"
                             Click="ConnectWirelessButton_Click"
                             Style="{StaticResource PrimaryAccentButton}" TabIndex="19"/>
@@ -435,7 +440,7 @@
                   <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
                 <TextBlock Grid.Column="0" Text="Files &amp; photos" FontSize="21" FontWeight="SemiBold" VerticalAlignment="Center"/>
-                <Button x:Name="OpenShareFolderButton" Grid.Column="1" Content="Open Downloads\AShare"
+                <Button x:Name="OpenShareFolderButton" Grid.Column="1" Content="Open received files"
                         Click="OpenShareFolderButton_Click" Padding="10,5" FontSize="12" TabIndex="23"/>
               </Grid>
 
@@ -453,7 +458,7 @@
                   <TextBlock Text="Saved into Pictures/AShare, Movies/AShare, or Downloads/AShare on Android."
                              FontSize="12" Foreground="{DynamicResource TextMutedBrush}" TextAlignment="Center" TextWrapping="Wrap" Margin="0,0,0,13"/>
                   <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
-                    <Button x:Name="BrowseShareFilesButton" Content="Browse files…" Click="BrowseShareFilesButton_Click"
+                    <Button x:Name="BrowseShareFilesButton" Content="Send files to phone" Click="BrowseShareFilesButton_Click"
                             Style="{StaticResource PrimaryAccentButton}" Margin="0,0,8,0" TabIndex="24"/>
                     <Button x:Name="CancelShareTransferButton" Content="Cancel send" Click="CancelShareTransferButton_Click"
                             Visibility="Collapsed" TabIndex="25"/>

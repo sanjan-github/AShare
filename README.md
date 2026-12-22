@@ -79,6 +79,8 @@ To publish the Windows package and checksums:
 powershell -ExecutionPolicy Bypass -File .\windows\installer\Build-AShareInstaller.ps1
 ```
 
+This creates a self-contained Windows x64 portable ZIP. The current public v1.0 release still contains the older framework-dependent package.
+
 </details>
 
 ## Project and license
