@@ -1,71 +1,63 @@
 # AShare
 
-**Use your Android phone as a second screen for Windows, control your phone with your PC, and share audio, text, and files between them.** Connect by USB or pair over Wi-Fi.
+Use your Android phone as a second screen for your Windows PC. You can also control your phone from your PC, share music, and move text and files between your devices.
 
-AShare is a free, open-source desktop and Android app. It is designed for everyday use and also provides source code, protocol documentation, and build instructions for developers.
+## Install AShare
 
-**Platforms:** Windows 10/11 (64-bit) and Android 11 or later
-**License:** Apache-2.0 · See [LICENSE](LICENSE) and [third-party notices](THIRD_PARTY_NOTICES.md)
+1. On your Windows PC, download and run **[AShare-Setup-1.0.0.exe](https://github.com/sanjan-github/AShare/releases/latest/download/AShare-Setup-1.0.0.exe)**.
+2. On your Android phone, download and install the **AShare APK** from the [latest release](https://github.com/sanjan-github/AShare/releases/latest).
+3. Open AShare on both devices.
 
-## Download
+Windows may ask for permission while installing the background service. The first time you use **Second Screen**, choose **Complete one-time setup** in AShare and approve Windows' prompt to install the virtual display driver. After setup, everyday launches do not need administrator approval. You do not need to install developer tools or run commands.
 
-Get the latest Windows and Android releases from the **[GitHub Releases page](https://github.com/sanjan-github/AShare/releases/latest)**. The release page lists the available downloads and version notes.
+## Connect your devices
 
-For Windows, choose the installer or portable package if both are listed. For Android, download the APK. Android may ask you to confirm installation from the source you used to download it.
+### Wi-Fi
 
-## What you can do
+1. Connect your PC and phone to the same Wi-Fi network. You can use your home Wi-Fi, or turn on the hotspot on either device and connect the other device to it.
+2. In AShare on Windows, choose **Second Screen** and show the QR code.
+3. In AShare on Android, tap **Scan QR code** and scan the code on your PC.
 
-- **Second Screen:** Extend your Windows desktop to your phone over USB or Wi-Fi. Use touch on the phone to control the extended display. AShare supports 1080p streaming at 60 or 120 fps when the hardware allows it, with a 60 Hz fallback when needed.
-- **Control Phone:** Use your Windows mouse and keyboard on your Android phone. Choose mirrored control or a mouse-and-keyboard-only mode, including seamless cursor movement across the screen edge.
-- **Music Share:** Play phone audio through your laptop, or on both devices where supported. Control playback and volume from Windows.
-- **Share:** Transfer text and files between devices, including drag-and-drop file sharing and clipboard sync in supported modes.
-- **Audio and appearance settings:** Choose audio routing and Follow system, Light, Dark, or AMOLED black themes.
+Keep both devices connected to that network while using AShare. Wi-Fi pairing does not require USB debugging.
 
-## Get started
+### USB
 
-### Requirements
+1. Connect your phone to the PC with a USB data cable.
+2. If Android asks whether to allow USB debugging, approve the prompt for your PC. If USB debugging is not enabled, AShare guides you to the Android setting.
+3. In AShare on Windows, choose the mode you want and connect to your phone.
 
-- A 64-bit PC running Windows 10 or Windows 11.
-- A phone running Android 11 or later.
-- For Wi-Fi, connect both devices to the same trusted Wi-Fi network or hotspot.
-- For USB connections and phone control, enable **Developer options** and **USB debugging** on Android. Use a USB data cable.
+## Choose what you want to do
 
-### Install and connect
+- **Second Screen:** Extend your Windows desktop onto your phone and use the phone's touchscreen. Choose USB or Wi-Fi.
+- **Control Phone:** Use your PC's mouse and keyboard on your phone, with screen mirroring or seamless cursor movement. Choose USB or Android Wireless debugging.
+- **Music Share:** Play phone audio through your PC and control playback from Windows.
+- **Share:** Move text and files between your devices with clipboard sync and file sharing.
 
-1. Install AShare on Windows and Android from the [latest release](https://github.com/sanjan-github/AShare/releases/latest).
-2. Start AShare on both devices.
-3. On Windows, select **Second Screen**, **Control Phone**, **Music Share**, or **Share**.
-4. Connect by USB, or follow the Wi-Fi pairing instructions shown in AShare. For Second Screen, scan the QR code or use the pairing code.
-5. On first Windows setup, AShare may ask for administrator approval to install its virtual display driver and background service. This is a one-time setup; normal launches do not need administrator approval.
+For illustrated steps, controls, and troubleshooting, see the [Setup & User Guide](docs/SETUP.md).
 
-See the step-by-step [Setup & User Guide](docs/SETUP.md) for connection details, controls, settings, and troubleshooting.
+## Requirements
 
-## Privacy and network use
-
-AShare is built for direct connections between your devices and does not require a cloud account. Wi-Fi pairing uses TLS with a pinned certificate fingerprint. Use Wireless debugging only on a trusted private network, and turn it off before joining public Wi-Fi.
+- Windows 10 or 11, 64-bit.
+- Android 11 or later.
+- For Wi-Fi, both devices must be on the same Wi-Fi network or connected through one device's hotspot.
+- For USB, use a data-capable cable. Android may ask you to allow USB debugging.
 
 ## For developers
 
-### Repository layout
+The user installation steps above do not require these tools. To build AShare from source, install Android SDK Platform 36 and a Java 25 toolchain for Android, and the .NET 10 SDK for Windows.
 
-| Path | Contents |
-| --- | --- |
-| `android/` | Android app (Kotlin, Jetpack Compose) |
-| `windows/` | Windows desktop app and background service (C# / WPF) |
-| `protocol/` | USB and Wi-Fi protocol and pairing details |
-| `docs/` | User setup guide, project report, and progress notes |
+<details>
+<summary>Build instructions</summary>
 
-### Build from source
+### Android
 
-#### Android
-
-Install Android Studio or Android command-line tools, Android SDK Platform 36, and a Java 25 toolchain. From the `android/` directory:
+From the `android/` directory:
 
 ```powershell
 .\gradlew.bat assembleDebug
 ```
 
-For a signed release build, set `ASHARE_KEYSTORE_PATH`, `ASHARE_KEYSTORE_PASSWORD`, `ASHARE_KEY_ALIAS`, and `ASHARE_KEY_PASSWORD`, then run:
+To build a signed release APK, set `ASHARE_KEYSTORE_PATH`, `ASHARE_KEYSTORE_PASSWORD`, `ASHARE_KEY_ALIAS`, and `ASHARE_KEY_PASSWORD`, then run:
 
 ```powershell
 .\gradlew.bat assembleRelease
@@ -73,16 +65,16 @@ For a signed release build, set `ASHARE_KEYSTORE_PATH`, `ASHARE_KEYSTORE_PASSWOR
 
 Keep signing files and passwords out of Git.
 
-#### Windows
+### Windows
 
-Install the .NET 10 SDK. From the repository root:
+From the repository root:
 
 ```powershell
 dotnet build .\windows\AShare.Windows.csproj
 dotnet run --project .\windows\AShare.Windows.csproj
 ```
 
-To publish the Windows package, portable ZIP, and checksums, run:
+To publish the Windows package, portable ZIP, and checksums:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\windows\installer\Build-AShareInstaller.ps1
@@ -90,14 +82,13 @@ powershell -ExecutionPolicy Bypass -File .\windows\installer\Build-AShareInstall
 
 The installer executable is generated when Inno Setup 6 is available.
 
-### Project documentation
+</details>
 
-- [Setup & User Guide](docs/SETUP.md)
+## Project and license
+
 - [USB and Wi-Fi protocol](protocol/README.md)
 - [Project report](docs/PROJECT_REPORT.md)
 - [Contributing](CONTRIBUTING.md)
 - [Third-party notices](THIRD_PARTY_NOTICES.md)
 
-## License
-
-AShare is licensed under the [Apache License 2.0](LICENSE). Third-party components and their notices are documented in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+AShare is free and open-source software licensed under the [Apache License 2.0](LICENSE).
