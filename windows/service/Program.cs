@@ -5,13 +5,13 @@ using System.Runtime.InteropServices;
 using System.Security.AccessControl;
 using System.Security.Principal;
 using System.Text;
-using System.Text.RegularExpressions;
 
 namespace AShare.Service;
 
 internal static class Program
 {
     private const string ServiceName = "AShareService";
+    private const string ServiceVersion = "2";
     private const string ControlPipeName = "AShareControlPipe";
     private const string DriverPipeName = "MTTVirtualDisplayPipe";
     private static readonly SemaphoreSlim DriverLock = new(1, 1);
@@ -172,6 +172,7 @@ internal static class Program
         {
             return command switch
             {
+                "VERSION" => ServiceVersion,
                 "STATUS" => await GetStatusAsync(token),
                 "ENSURE_ON" => await EnsureDisplayAsync(1, token),
                 "SET_OFF" => await EnsureDisplayAsync(0, token),
@@ -191,16 +192,32 @@ internal static class Program
 
     private static async Task<string> GetStatusAsync(CancellationToken token)
     {
-        var state = await InspectDriverDeviceAsync(token);
-        if (state == DeviceState.Missing)
+        var instances = await EnumerateDriverInstancesAsync(token);
+        if (instances.Count == 0)
         {
             return "NO_DRIVER";
         }
 
-        if (state == DeviceState.Problem)
+        var restarted = false;
+        foreach (var instance in instances)
         {
-            await RestartVirtualDisplayDeviceAsync(token);
+            if (instance.HasProblem)
+            {
+                await RunPnputilAsync(["/restart-device", instance.InstanceId], token);
+                restarted = true;
+            }
+        }
+
+        if (restarted)
+        {
             await Task.Delay(500, token);
+            instances = await EnumerateDriverInstancesAsync(token);
+        }
+
+        // Disabled virtual devices mean the driver is installed and cleanly unplugged while idle.
+        if (instances.All(instance => instance.IsDisabled))
+        {
+            return "READY";
         }
 
         return PipeExists() ? "READY" : "OFFLINE";
@@ -208,16 +225,60 @@ internal static class Program
 
     private static async Task<string> EnsureDisplayAsync(int count, CancellationToken token)
     {
-        var state = await InspectDriverDeviceAsync(token);
-        if (state == DeviceState.Missing)
+        var instances = await EnumerateDriverInstancesAsync(token);
+        if (instances.Count == 0)
         {
-            return "ERR:Virtual display driver is not installed.";
+            return count == 0 ? "OK" : "ERR:Virtual display driver is not installed.";
         }
 
-        if (state == DeviceState.Problem || !PipeExists())
+        if (count <= 0)
         {
-            await RestartVirtualDisplayDeviceAsync(token);
-            for (var i = 0; i < 12; i++)
+            if (PipeExists())
+            {
+                try
+                {
+                    await SendDriverPipeCommandAsync("SETDISPLAYCOUNT 0", TimeSpan.FromMilliseconds(1500), token);
+                }
+                catch (Exception)
+                {
+                    // Disabling the virtual adapter below removes any remaining virtual monitor cleanly.
+                }
+            }
+
+            foreach (var instance in instances)
+            {
+                if (!instance.IsDisabled)
+                {
+                    await RunPnputilAsync(["/disable-device", instance.InstanceId], token);
+                }
+            }
+
+            return "OK";
+        }
+
+        var toggledDevice = false;
+        foreach (var instance in instances)
+        {
+            if (instance.IsDisabled)
+            {
+                await RunPnputilAsync(["/enable-device", instance.InstanceId], token);
+                toggledDevice = true;
+            }
+            else if (instance.HasProblem)
+            {
+                await RunPnputilAsync(["/restart-device", instance.InstanceId], token);
+                toggledDevice = true;
+            }
+        }
+
+        if (toggledDevice || !PipeExists())
+        {
+            if (!toggledDevice && !PipeExists())
+            {
+                await RunPnputilAsync(["/restart-device", instances[0].InstanceId], token);
+            }
+
+            for (var i = 0; i < 16; i++)
             {
                 await Task.Delay(250, token);
                 if (PipeExists())
@@ -227,7 +288,7 @@ internal static class Program
             }
         }
 
-        var response = await SendDriverPipeCommandAsync($"SETDISPLAYCOUNT {count}", TimeSpan.FromSeconds(30), token);
+        var response = await SendDriverPipeCommandAsync($"SETDISPLAYCOUNT {count}", TimeSpan.FromSeconds(5), token);
         if (response.Contains("Failed", StringComparison.OrdinalIgnoreCase))
         {
             return $"ERR:{response.Trim()}";
@@ -238,19 +299,27 @@ internal static class Program
 
     private static async Task<string> RepairDisplayAsync(CancellationToken token)
     {
-        var state = await InspectDriverDeviceAsync(token);
-        if (state == DeviceState.Missing)
+        var instances = await EnumerateDriverInstancesAsync(token);
+        if (instances.Count == 0)
         {
             return "ERR:Virtual display driver is not installed.";
         }
 
-        await RestartVirtualDisplayDeviceAsync(token);
-        for (var i = 0; i < 12; i++)
+        foreach (var instance in instances)
+        {
+            var verb = instance.IsDisabled ? "/enable-device" : "/restart-device";
+            await RunPnputilAsync([verb, instance.InstanceId], token);
+        }
+
+        for (var i = 0; i < 16; i++)
         {
             await Task.Delay(250, token);
             if (PipeExists())
             {
-                return "OK";
+                var response = await SendDriverPipeCommandAsync("SETDISPLAYCOUNT 1", TimeSpan.FromSeconds(5), token);
+                return response.Contains("Failed", StringComparison.OrdinalIgnoreCase)
+                    ? $"ERR:{response.Trim()}"
+                    : "OK";
             }
         }
 
@@ -269,25 +338,42 @@ internal static class Program
         }
     }
 
-    private static async Task<DeviceState> InspectDriverDeviceAsync(CancellationToken token)
+    private static async Task<List<DriverDeviceInstance>> EnumerateDriverInstancesAsync(CancellationToken token)
     {
         var output = await RunPnputilAsync(["/enum-devices", "/deviceid", @"Root\MttVDD"], token);
-        if (!Regex.IsMatch(output, @"(?im)^\s*Instance ID:\s*ROOT\\DISPLAY\\"))
+        var instances = new List<DriverDeviceInstance>();
+        string? currentId = null;
+        string? currentStatus = null;
+
+        void CommitCurrent()
         {
-            return DeviceState.Missing;
+            if (currentId is not null)
+            {
+                var status = currentStatus ?? string.Empty;
+                instances.Add(new DriverDeviceInstance(
+                    currentId,
+                    status.Contains("Disabled", StringComparison.OrdinalIgnoreCase),
+                    status.Contains("Problem", StringComparison.OrdinalIgnoreCase)));
+            }
         }
 
-        if (Regex.IsMatch(output, @"(?im)^\s*Status:\s*Problem"))
+        foreach (var rawLine in output.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries))
         {
-            return DeviceState.Problem;
+            var line = rawLine.Trim();
+            if (line.StartsWith("Instance ID:", StringComparison.OrdinalIgnoreCase))
+            {
+                CommitCurrent();
+                currentId = line["Instance ID:".Length..].Trim();
+                currentStatus = null;
+            }
+            else if (currentId is not null && line.StartsWith("Status:", StringComparison.OrdinalIgnoreCase))
+            {
+                currentStatus = line["Status:".Length..].Trim();
+            }
         }
 
-        return DeviceState.Started;
-    }
-
-    private static async Task RestartVirtualDisplayDeviceAsync(CancellationToken token)
-    {
-        await RunPnputilAsync(["/restart-device", @"ROOT\DISPLAY\0000"], token);
+        CommitCurrent();
+        return instances;
     }
 
     private static async Task<string> RunPnputilAsync(string[] args, CancellationToken token)
@@ -338,7 +424,7 @@ internal static class Program
         return Encoding.UTF8.GetString(ms.ToArray());
     }
 
-    private enum DeviceState { Missing, Started, Problem }
+    private readonly record struct DriverDeviceInstance(string InstanceId, bool IsDisabled, bool HasProblem);
     private enum ServiceState : uint { Stopped = 1, StartPending = 2, StopPending = 3, Running = 4 }
 
     private delegate void ServiceMainDelegate(uint argc, IntPtr argv);

@@ -18,8 +18,6 @@ internal static class VirtualDisplayLocator
     private const uint DmPelsWidth = 0x00080000;
     private const uint DmPelsHeight = 0x00100000;
     private const uint DmDisplayFrequency = 0x00400000;
-    private const uint CdsUpdateRegistry = 0x00000001;
-    private const uint CdsGlobal = 0x00000008;
     private const int DispChangeSuccessful = 0;
     private const uint SdcTopologyInternal = 0x00000001;
     private const uint SdcTopologyExtend = 0x00000004;
@@ -144,6 +142,42 @@ internal static class VirtualDisplayLocator
     }
 
     /// <summary>
+    /// Checks whether the virtual display adapter or any attached virtual monitor (including duplicated modes) is present.
+    /// </summary>
+    public static bool HasActiveVirtualMonitor()
+    {
+        if (FindVirtualDisplay() is not null || HasVirtualDisplayAdapterOutput())
+        {
+            return true;
+        }
+
+        for (uint index = 0; ; index++)
+        {
+            var adapter = DISPLAY_DEVICE.Create();
+            if (!EnumDisplayDevices(null, index, ref adapter, 0))
+            {
+                return false;
+            }
+
+            for (uint monIndex = 0; ; monIndex++)
+            {
+                var monitor = DISPLAY_DEVICE.Create();
+                if (!EnumDisplayDevices(adapter.DeviceName, monIndex, ref monitor, 0))
+                {
+                    break;
+                }
+
+                if ((monitor.StateFlags & DisplayDeviceAttachedToDesktop) != 0 &&
+                    (monitor.DeviceID.Contains("MTT1337", StringComparison.OrdinalIgnoreCase) ||
+                     monitor.DeviceString.Contains("VDD by MTT", StringComparison.OrdinalIgnoreCase)))
+                {
+                    return true;
+                }
+            }
+        }
+    }
+
+    /// <summary>
     /// Asks Windows to extend the desktop onto connected displays without restarting the virtual monitor driver.
     /// </summary>
     public static bool TryExtendDesktop()
@@ -190,7 +224,7 @@ internal static class VirtualDisplayLocator
                     current.DeviceName,
                     ref candidate,
                     IntPtr.Zero,
-                    CdsUpdateRegistry | CdsGlobal,
+                    0,
                     IntPtr.Zero);
 
                 if (result == DispChangeSuccessful)

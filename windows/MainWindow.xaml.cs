@@ -115,6 +115,7 @@ public partial class MainWindow : Window
     private readonly ScrcpyController scrcpyController = new();
     private readonly SeamlessPhoneControlBridge seamlessBridge = new();
     private readonly MusicShareController musicController = new();
+    private readonly SemaphoreSlim displaySwitchLock = new(1, 1);
     private IReadOnlyList<AdbDevice> knownControlDevices = Array.Empty<AdbDevice>();
     private HwndSource? windowHwndSource;
     private bool mediaHotkeysRegistered;
@@ -165,7 +166,8 @@ public partial class MainWindow : Window
         wifiHost.StatusChanged += status => Dispatcher.BeginInvoke(async () =>
         {
             WifiStatus.Text = status;
-            if (status.Contains("disconnected", StringComparison.OrdinalIgnoreCase))
+            if (status.Contains("disconnected", StringComparison.OrdinalIgnoreCase) ||
+                status.Contains("stopped", StringComparison.OrdinalIgnoreCase))
             {
                 MainStatus.Text = "Ready — scan the QR code or connect a USB cable.";
                 if (!phoneConnection.IsConnected && !wifiHost.IsConnected)
@@ -623,10 +625,25 @@ public partial class MainWindow : Window
         }
 
         var serviceStatus = await serviceClient.TryQueryStatusAsync();
-        serviceReady = serviceStatus is not null && serviceStatus != "NO_DRIVER";
+        var serviceInstalled = serviceStatus is not null && serviceStatus != "NO_DRIVER";
+        var serviceCurrent = serviceInstalled && await serviceClient.IsServiceCurrentAsync();
+        serviceReady = serviceCurrent;
 
-        if (!driverInstalled || (!serviceReady && !IsAdministrator()))
+        if (!driverInstalled || (serviceInstalled && !serviceCurrent) || (!serviceReady && !IsAdministrator()))
         {
+            if (driverInstalled && serviceInstalled && !serviceCurrent)
+            {
+                SetupStatus.Text =
+                    "AShare needs a quick one-time background service update so the second screen disappears completely the moment your phone disconnects.";
+                RunSetupButton.Content = "Update background service";
+            }
+            else
+            {
+                SetupStatus.Text =
+                    "AShare will install the virtual display and background service once. Windows will ask for administrator approval during setup, and won't ask again when you open AShare.";
+                RunSetupButton.Content = "Complete one-time setup";
+            }
+
             SetupView.Visibility = Visibility.Visible;
             MainView.Visibility = Visibility.Collapsed;
             return;
@@ -635,7 +652,7 @@ public partial class MainWindow : Window
         SetupView.Visibility = Visibility.Collapsed;
         MainView.Visibility = Visibility.Visible;
         if (!phoneConnection.IsConnected && !wifiHost.IsConnected &&
-            VirtualDisplayLocator.FindVirtualDisplay() is not null)
+            (serviceReady || VirtualDisplayLocator.HasActiveVirtualMonitor()))
         {
             await TurnVirtualScreenOffSafelyAsync();
         }
@@ -1384,6 +1401,10 @@ public partial class MainWindow : Window
             {
                 await driverInstaller.RestartDeviceIfNeededAsync(IsAdministrator());
             }
+            if (!phoneConnection.IsConnected && !wifiHost.IsConnected)
+            {
+                await TurnVirtualScreenOffSafelyAsync();
+            }
             SettingsStatus.Text = "Virtual display driver is ready.";
         }
         catch (Exception exception)
@@ -1454,31 +1475,51 @@ public partial class MainWindow : Window
 
     private async Task TurnVirtualScreenOffSafelyAsync()
     {
+        await displaySwitchLock.WaitAsync();
         try
         {
-            if (!serviceReady)
+            if (phoneConnection.IsConnected || wifiHost.IsConnected)
             {
-                var status = await serviceClient.TryQueryStatusAsync();
-                serviceReady = status is not null && status != "NO_DRIVER";
+                return;
             }
 
-            if (serviceReady)
+            if (VirtualDisplayLocator.HasActiveVirtualMonitor())
             {
-                await serviceClient.SetScreenOffAsync();
+                VirtualDisplayLocator.TryRevertToInternalDisplay();
             }
-            else if (IsAdministrator())
-            {
-                await driver.SetDisplayCountAsync(0);
-            }
-        }
-        catch (Exception)
-        {
-            // Fall back to Windows display topology revert below if driver pipe call fails.
-        }
 
-        if (VirtualDisplayLocator.FindVirtualDisplay() is not null)
+            try
+            {
+                if (!serviceReady)
+                {
+                    var status = await serviceClient.TryQueryStatusAsync();
+                    serviceReady = status is not null &&
+                                   status != "NO_DRIVER" &&
+                                   await serviceClient.IsServiceCurrentAsync();
+                }
+
+                if (serviceReady)
+                {
+                    await serviceClient.SetScreenOffAsync();
+                }
+                else if (IsAdministrator())
+                {
+                    await driver.SetDisplayCountAsync(0);
+                }
+            }
+            catch (Exception)
+            {
+                // Fall back to Windows display topology revert below if driver control fails.
+            }
+
+            if (VirtualDisplayLocator.HasActiveVirtualMonitor())
+            {
+                VirtualDisplayLocator.TryRevertToInternalDisplay();
+            }
+        }
+        finally
         {
-            VirtualDisplayLocator.TryRevertToInternalDisplay();
+            displaySwitchLock.Release();
         }
     }
 
@@ -1502,44 +1543,49 @@ public partial class MainWindow : Window
 
     private async Task<(DisplayBounds? Display, string? Error)> EnsureVirtualDisplayActiveAsync()
     {
-        var display = VirtualDisplayLocator.FindVirtualDisplay();
-        if (display is not null)
-        {
-            return (display, null);
-        }
-
+        await displaySwitchLock.WaitAsync();
         try
         {
-            if (!VirtualDisplayLocator.HasVirtualDisplayAdapterOutput())
+            var display = VirtualDisplayLocator.FindVirtualDisplay();
+            if (display is not null)
+            {
+                return (display, null);
+            }
+
+            try
             {
                 await SetDisplayCountUnifiedAsync(1);
                 await Task.Delay(500);
-            }
 
-            VirtualDisplayLocator.TryExtendDesktop();
-            for (var attempt = 0; attempt < 20; attempt++)
+                VirtualDisplayLocator.TryExtendDesktop();
+                for (var attempt = 0; attempt < 20; attempt++)
+                {
+                    await Task.Delay(250);
+                    display = VirtualDisplayLocator.FindVirtualDisplay();
+                    if (display is not null)
+                    {
+                        return (display, null);
+                    }
+
+                    if (attempt == 6)
+                    {
+                        VirtualDisplayLocator.TryExtendDesktop();
+                    }
+                }
+                return (null, "Windows did not attach the virtual screen in time. Try Settings → Repair display driver.");
+            }
+            catch (UnauthorizedAccessException)
             {
-                await Task.Delay(250);
-                display = VirtualDisplayLocator.FindVirtualDisplay();
-                if (display is not null)
-                {
-                    return (display, null);
-                }
-
-                if (attempt == 6)
-                {
-                    VirtualDisplayLocator.TryExtendDesktop();
-                }
+                return (null, "Background service is not active yet. Reopen AShare to run the one-time setup.");
             }
-            return (null, "Windows did not attach the virtual screen in time. Try Settings → Repair display driver.");
+            catch (Exception exception)
+            {
+                return (null, $"Could not turn on virtual screen: {exception.Message}");
+            }
         }
-        catch (UnauthorizedAccessException)
+        finally
         {
-            return (null, "Background service is not active yet. Reopen AShare to run the one-time setup.");
-        }
-        catch (Exception exception)
-        {
-            return (null, $"Could not turn on virtual screen: {exception.Message}");
+            displaySwitchLock.Release();
         }
     }
 
@@ -1548,6 +1594,10 @@ public partial class MainWindow : Window
         var (display, error) = await EnsureVirtualDisplayActiveAsync();
         if (display is null)
         {
+            if (!phoneConnection.IsConnected && !wifiHost.IsConnected)
+            {
+                await TurnVirtualScreenOffSafelyAsync();
+            }
             PhoneStatus.Text = error ?? "Phone connected, but virtual screen is off.";
             return;
         }
@@ -1559,21 +1609,33 @@ public partial class MainWindow : Window
             activeDisplay = VirtualDisplayLocator.TrySetPreferredMode(activeDisplay, 1920, 1080, 60);
         }
 
-        await phoneConnection.StartStreamingAsync(
-            activeDisplay,
-            GetSelectedAudioMode(),
-            errorMessage => Dispatcher.BeginInvoke(async () =>
-            {
-                PhoneStatus.Text = $"Streaming stopped: {errorMessage}";
-                MainStatus.Text = $"Streaming stopped: {errorMessage}";
-                if (!phoneConnection.IsConnected && !wifiHost.IsConnected)
+        try
+        {
+            await phoneConnection.StartStreamingAsync(
+                activeDisplay,
+                GetSelectedAudioMode(),
+                errorMessage => Dispatcher.BeginInvoke(async () =>
                 {
-                    await TurnVirtualScreenOffSafelyAsync();
-                }
-                UpdateSessionBar();
-            }),
-            updated => Dispatcher.BeginInvoke(() =>
-                PhoneStatus.Text = $"Streaming {updated.Width}×{updated.Height} @ {updated.RefreshRate} fps over USB."));
+                    PhoneStatus.Text = $"Streaming stopped: {errorMessage}";
+                    MainStatus.Text = $"Streaming stopped: {errorMessage}";
+                    if (!phoneConnection.IsConnected && !wifiHost.IsConnected)
+                    {
+                        await TurnVirtualScreenOffSafelyAsync();
+                    }
+                    UpdateSessionBar();
+                }),
+                updated => Dispatcher.BeginInvoke(() =>
+                    PhoneStatus.Text = $"Streaming {updated.Width}×{updated.Height} @ {updated.RefreshRate} fps over USB."));
+        }
+        catch
+        {
+            if (!phoneConnection.IsConnected && !wifiHost.IsConnected)
+            {
+                await TurnVirtualScreenOffSafelyAsync();
+            }
+            throw;
+        }
+
         PhoneStatus.Text = $"Streaming {activeDisplay.Width}×{activeDisplay.Height} @ {activeDisplay.RefreshRate} fps over USB.";
         MainStatus.Text = "Connected over USB — drag any window across the right edge onto your phone.";
         UpdateSessionBar();
@@ -1584,6 +1646,10 @@ public partial class MainWindow : Window
         var (display, error) = await EnsureVirtualDisplayActiveAsync();
         if (display is null)
         {
+            if (!phoneConnection.IsConnected && !wifiHost.IsConnected)
+            {
+                await TurnVirtualScreenOffSafelyAsync();
+            }
             WifiStatus.Text = error ?? "Phone connected over Wi-Fi, but virtual screen is off.";
             return;
         }
@@ -1595,21 +1661,33 @@ public partial class MainWindow : Window
             activeDisplay = VirtualDisplayLocator.TrySetPreferredMode(activeDisplay, 1920, 1080, 60);
         }
 
-        await wifiHost.StartStreamingAsync(
-            activeDisplay,
-            GetSelectedAudioMode(),
-            errorMessage => Dispatcher.BeginInvoke(async () =>
-            {
-                WifiStatus.Text = $"Wi-Fi streaming stopped: {errorMessage}";
-                MainStatus.Text = $"Wi-Fi streaming stopped: {errorMessage}";
-                if (!phoneConnection.IsConnected && !wifiHost.IsConnected)
+        try
+        {
+            await wifiHost.StartStreamingAsync(
+                activeDisplay,
+                GetSelectedAudioMode(),
+                errorMessage => Dispatcher.BeginInvoke(async () =>
                 {
-                    await TurnVirtualScreenOffSafelyAsync();
-                }
-                UpdateSessionBar();
-            }),
-            updated => Dispatcher.BeginInvoke(() =>
-                WifiStatus.Text = $"Streaming {updated.Width}×{updated.Height} @ {updated.RefreshRate} fps over Wi-Fi."));
+                    WifiStatus.Text = $"Wi-Fi streaming stopped: {errorMessage}";
+                    MainStatus.Text = $"Wi-Fi streaming stopped: {errorMessage}";
+                    if (!phoneConnection.IsConnected && !wifiHost.IsConnected)
+                    {
+                        await TurnVirtualScreenOffSafelyAsync();
+                    }
+                    UpdateSessionBar();
+                }),
+                updated => Dispatcher.BeginInvoke(() =>
+                    WifiStatus.Text = $"Streaming {updated.Width}×{updated.Height} @ {updated.RefreshRate} fps over Wi-Fi."));
+        }
+        catch
+        {
+            if (!phoneConnection.IsConnected && !wifiHost.IsConnected)
+            {
+                await TurnVirtualScreenOffSafelyAsync();
+            }
+            throw;
+        }
+
         WifiStatus.Text = $"Streaming {activeDisplay.Width}×{activeDisplay.Height} @ {activeDisplay.RefreshRate} fps over Wi-Fi.";
         MainStatus.Text = "Connected over Wi-Fi — drag any window across the right edge onto your phone.";
         UpdateSessionBar();
@@ -1631,7 +1709,7 @@ public partial class MainWindow : Window
         await musicController.StopAsync();
         await phoneConnection.DisconnectAsync();
         await wifiHost.StopHostingAsync();
-        await Task.WhenAny(TurnVirtualScreenOffSafelyAsync(), Task.Delay(2500));
+        await Task.WhenAny(TurnVirtualScreenOffSafelyAsync(), Task.Delay(6000));
         closeAfterCleanup = true;
         _ = Dispatcher.BeginInvoke(Close);
     }

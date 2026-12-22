@@ -10,6 +10,7 @@ internal sealed class AShareServiceClient
 {
     private const string ServiceName = "AShareService";
     private const string ControlPipeName = "AShareControlPipe";
+    private const string ExpectedServiceVersion = "2";
 
     public async Task<string?> TryQueryStatusAsync()
     {
@@ -20,6 +21,19 @@ internal sealed class AShareServiceClient
         catch (Exception exception) when (exception is IOException or TimeoutException or OperationCanceledException)
         {
             return null;
+        }
+    }
+
+    public async Task<bool> IsServiceCurrentAsync()
+    {
+        try
+        {
+            var reply = await SendCommandAsync("VERSION", TimeSpan.FromSeconds(2));
+            return string.Equals(reply, ExpectedServiceVersion, StringComparison.Ordinal);
+        }
+        catch (Exception exception) when (exception is IOException or TimeoutException or OperationCanceledException)
+        {
+            return false;
         }
     }
 

@@ -54,7 +54,7 @@
 - [x] Add `AShare.Service` background Windows Service (`AShareService`) so normal users run AShare with zero Admin prompts after one-time setup, and auto-recover Code 43 safely without spamming the driver pipe.
 - [x] Redesign Windows and Android home screens to a clean, calm layout with Settings panels and remove the incompatible `Virtual-Audio-Driver` (`Code 52` / `0xC0000428`).
 - [x] Confirm one-time Windows service setup, zero-Admin launch, Wi-Fi QR pairing, touch input, and audio routing (**Phone + Laptop** / **Laptop only**) on-device. Owner confirmed everything is working well.
-- [x] Automatically turn off and unplug the virtual screen (`SET_OFF` via `AShareService` + internal topology fallback) on USB/Wi-Fi disconnect, unexpected stream drop, app launch cleanup, and app exit so no phantom second monitor stays attached.
+- [x] Automatically revert Windows to single-screen internal mode and disable `Root\MttVDD` via `AShareService` (`SET_OFF` v2 + `HasActiveVirtualMonitor()` + session-only `TrySetPreferredMode`) immediately on USB/Wi-Fi phone disconnect (keeping USB cable untouched for file sharing/charging), unexpected stream drop, idle launch, and exit so Windows removes `DISPLAY\MTT1337` completely like `spacedesk`.
 
 ## Phase 8 — Control Phone mode
 
@@ -79,6 +79,5 @@
 
 ## Next / Future Milestones
 
-- **Phase 9:** Music Share (bidirectional/high-quality music playback routing).
-- **Phase 10:** Link-to-Windows style Clipboard Sync & Drag-and-Drop File Sharing.
+- **Phase 10:** Link-to-Windows style Clipboard Sync & Drag-and-Drop File Sharing (pending owner confirmation that the phantom second-display fix clears `DISPLAY\MTT1337` completely).
 - This workspace has a local .NET 10 SDK in `.dotnet/`; it is ignored by Git.
