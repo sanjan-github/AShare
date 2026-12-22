@@ -17,7 +17,7 @@ The Android app is not currently in Google Play. Only download it from the AShar
 
 1. Open AShare on your Windows PC and Android phone.
 2. Put both devices on the same Wi-Fi network. If there is no Wi-Fi network nearby, turn on the hotspot on your PC or phone and connect the other device to it.
-3. In AShare on Windows, select **Second Screen**. Windows may ask permission for AShare to communicate on your network; allow it on your private home or hotspot network so the phone can connect.
+3. In AShare on Windows, follow the 4-step guide (**Set up Second Screen**) or select **Extend screen**. Windows may ask permission for AShare to communicate on your network; allow it on your private home or hotspot network so the phone can connect.
 4. On Android, tap **Scan QR code** and scan the code displayed by AShare on Windows.
 5. The first time, Windows asks to complete AShare's one-time display setup. AShare needs this to add a virtual monitor. Approve the prompt started by AShare; after setup, daily launches do not need administrator approval.
 6. Move a window past the right edge of the PC screen to show it on your phone. Use the phone screen to click and interact with the extended desktop.
@@ -29,24 +29,24 @@ The video connection is between the PC and phone on your local network. Both dev
 - Check that both devices are on the same Wi-Fi network or hotspot. Some guest Wi-Fi networks prevent devices from finding each other; try a personal hotspot instead.
 - Keep AShare open on both devices and scan the current QR code again.
 - If Windows Firewall asks about AShare, allow it on your private network. Do not enable access on public networks unless you understand why it is needed.
-- If the phone cannot scan, use **Find laptop** in Android and enter the six-digit code shown on Windows.
+- If the phone cannot scan, open **Other options → Find laptop with 6-digit code** in Android and enter the six-digit code shown on Windows.
 
 ## Use a USB cable
 
 USB can work when Wi-Fi pairing is unavailable, but Android requires USB debugging for the AShare connection.
 
 1. Connect the phone to the PC with a USB data cable and unlock the phone.
-2. In AShare on Android, follow the on-screen guide to turn on USB debugging if needed. The exact Settings steps vary by phone brand.
+2. On Android, open **Other options → Connect with USB** and follow the on-screen guide to turn on USB debugging if needed. The exact Settings steps vary by phone brand.
 3. When Android asks **Allow USB debugging?**, approve only if you initiated this connection to your own PC. You can revoke trusted computers later in Android's Developer options.
-4. Keep AShare open on Android. In Windows AShare, select **Second Screen** and click **Connect USB phone**.
+4. Keep AShare open on Android. In Windows AShare, select **Extend screen**, open **Use USB instead**, and click **Connect USB phone**.
 
 USB debugging gives the connected PC additional control over the phone. Turn it off in Android Developer options when you no longer need USB features.
 
 ## Choose another feature
 
-- **Control Phone:** Use your laptop mouse and keyboard on Android. Start with USB if you already enabled USB debugging. For wireless control, open **Wireless debugging** in Windows AShare and follow its pairing steps. Android's pairing address/code and connection address are different; use each when the app asks. Keep Wireless debugging on a trusted private network only, then turn it off before joining public Wi-Fi. On first use, AShare needs internet to download and verify the required `scrcpy` component.
-- **Music Share:** Select **Music Share**, connect your phone, then choose where audio should play. Use the on-screen playback and volume controls.
-- **Share files and text:** Select **Share** and connect by Wi-Fi or USB. You can also use Android's **Share → AShare** action for a file or photo. Files received on Windows go to `%USERPROFILE%\Downloads\AShare`. Files received on Android are saved under the `AShare` folder in Downloads, Pictures, or Movies, depending on file type.
+- **Control phone:** Use your laptop mouse and keyboard on Android. Start with USB if you already enabled USB debugging. For wireless control, open **Advanced connection: connect without USB** in Windows AShare and follow its pairing steps. Android's pairing address/code and connection address are different; use each when the app asks. Keep Wireless debugging on a trusted private network only, then turn it off before joining public Wi-Fi. On first use, AShare needs internet to download and verify the required `scrcpy` component.
+- **Share phone audio (under More):** Select **More → Share phone audio**, connect your phone, then choose where audio should play. Use the on-screen playback and volume controls.
+- **Send files & text:** Select **Send files & text** and connect by Wi-Fi or USB. You can also use Android's **Share → AShare** action for a file or photo. Files received on Windows go to `%USERPROFILE%\Downloads\AShare`. Files received on Android are saved under the `AShare` folder in Downloads, Pictures, or Movies, depending on file type.
 
 ## Clipboard sharing
 

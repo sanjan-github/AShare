@@ -130,6 +130,8 @@ class MainActivity : ComponentActivity() {
   private var pairingCode by mutableStateOf("")
   private var wifiConnecting by mutableStateOf(false)
   private var wifiConnected by mutableStateOf(false)
+  private var showCodeOptions by mutableStateOf(false)
+  private var showUsbOptions by mutableStateOf(false)
   private var streamingWidth by mutableStateOf(0)
   private var streamingHeight by mutableStateOf(0)
   private var sessionActiveUi by mutableStateOf(false)
@@ -465,6 +467,68 @@ class MainActivity : ComponentActivity() {
                 }
               }
 
+              if (sessionActiveUi) {
+                Surface(
+                  modifier = Modifier.fillMaxWidth(),
+                  shape = cardShape,
+                  color = MaterialTheme.colorScheme.primaryContainer,
+                  border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary)
+                ) {
+                  Column(modifier = Modifier.padding(16.dp)) {
+                    Text(
+                      "Connected to AShare on Windows",
+                      style = MaterialTheme.typography.titleMedium
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                      if (shareOnlySession) {
+                        "Mode: Send files & text  •  Via: $activeTransport"
+                      } else {
+                        val audioLabel = if (audioMode == 1) "PC only" else "Phone + PC"
+                        "Mode: Second screen  •  Via: $activeTransport  •  Audio: $audioLabel"
+                      },
+                      style = MaterialTheme.typography.labelMedium,
+                      color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                      if (shareOnlySession) {
+                        "Send files or copy text between your phone and PC."
+                      } else {
+                        "Move a window past the edge of your PC screen to show it here."
+                      },
+                      style = MaterialTheme.typography.bodyMedium,
+                      color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    Row(
+                      modifier = Modifier.fillMaxWidth(),
+                      horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                      Button(
+                        onClick = { filePickerLauncher.launch(arrayOf("*/*")) },
+                        modifier = Modifier.weight(1f)
+                      ) {
+                        Text("Send a file")
+                      }
+                      OutlinedButton(
+                        onClick = { tryPushLocalClipboard(force = true) },
+                        modifier = Modifier.weight(1f)
+                      ) {
+                        Text("Copy text")
+                      }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedButton(
+                      onClick = ::disconnectActiveSession,
+                      modifier = Modifier.fillMaxWidth()
+                    ) {
+                      Text("Disconnect")
+                    }
+                  }
+                }
+              }
+
               Card(
                 modifier = Modifier.fillMaxWidth(),
                 shape = cardShape,
@@ -472,10 +536,10 @@ class MainActivity : ComponentActivity() {
                 border = cardBorder
               ) {
                 Column(modifier = Modifier.padding(21.dp)) {
-                  Text("Wi-Fi & QR pairing", style = MaterialTheme.typography.titleMedium)
+                  Text("Connect to your PC", style = MaterialTheme.typography.titleMedium)
                   Spacer(Modifier.height(5.dp))
                   Text(
-                    wifiStatus,
+                    "Use your phone as a second screen or move files and text.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                   )
@@ -501,85 +565,125 @@ class MainActivity : ComponentActivity() {
                     }
                   }
 
-                  Spacer(Modifier.height(13.dp))
-                  Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                  Spacer(Modifier.height(16.dp))
+                  Button(
+                    onClick = ::launchQrScanner,
+                    enabled = !wifiConnecting && !wifiConnected,
+                    modifier = Modifier.fillMaxWidth()
                   ) {
-                    Button(
-                      onClick = ::launchQrScanner,
-                      enabled = !wifiConnecting && !wifiConnected,
-                      modifier = Modifier.weight(1f)
-                    ) {
-                      Text("Scan QR code")
-                    }
+                    Text("Scan QR code")
+                  }
+                  Spacer(Modifier.height(6.dp))
+                  Text(
+                    "Both devices must be on the same Wi-Fi.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                  )
+
+                  Spacer(Modifier.height(14.dp))
+                  Text(
+                    "Other options",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                  )
+                  Spacer(Modifier.height(8.dp))
+                  OutlinedButton(
+                    onClick = {
+                      showCodeOptions = !showCodeOptions
+                      if (showCodeOptions) {
+                        discoverLaptops()
+                      }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                  ) {
+                    Text(
+                      if (showCodeOptions) "Hide 6-digit code option"
+                      else "Find laptop with 6-digit code"
+                    )
+                  }
+                  Spacer(Modifier.height(8.dp))
+                  OutlinedButton(
+                    onClick = { showUsbOptions = !showUsbOptions },
+                    modifier = Modifier.fillMaxWidth()
+                  ) {
+                    Text(if (showUsbOptions) "Hide USB option" else "Connect with USB")
+                  }
+
+                  if (showCodeOptions) {
+                    Spacer(Modifier.height(14.dp))
+                    Text(
+                      wifiStatus,
+                      style = MaterialTheme.typography.bodyMedium,
+                      color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.height(8.dp))
                     OutlinedButton(
                       onClick = ::discoverLaptops,
                       enabled = !wifiConnecting && !wifiConnected,
-                      modifier = Modifier.weight(1f)
+                      modifier = Modifier.fillMaxWidth()
                     ) {
                       Text("Find laptop")
                     }
-                  }
 
-                  if (discoveredHosts.isNotEmpty()) {
-                    Spacer(Modifier.height(13.dp))
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                      discoveredHosts.forEach { host ->
-                        val isSelected = selectedHostIp == host.ip
-                        Surface(
-                          shape = RoundedCornerShape(8.dp),
-                          color = if (isSelected) {
-                            MaterialTheme.colorScheme.primaryContainer
-                          } else {
-                            MaterialTheme.colorScheme.surfaceVariant
-                          },
-                          border = BorderStroke(
-                            if (isSelected) 2.dp else 1.dp,
-                            if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
-                          ),
-                          modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable {
-                              selectedHostIp = host.ip
-                              candidateHostIps = listOf(host.ip)
-                              selectedHostPort = host.port.toString()
-                              selectedFingerprint = host.fingerprintHex
-                              wifiStatus = "Selected ${host.name}. Enter the 6-digit pairing code from Windows."
+                    if (discoveredHosts.isNotEmpty()) {
+                      Spacer(Modifier.height(13.dp))
+                      Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        discoveredHosts.forEach { host ->
+                          val isSelected = selectedHostIp == host.ip
+                          Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = if (isSelected) {
+                              MaterialTheme.colorScheme.primaryContainer
+                            } else {
+                              MaterialTheme.colorScheme.surfaceVariant
+                            },
+                            border = BorderStroke(
+                              if (isSelected) 2.dp else 1.dp,
+                              if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
+                            ),
+                            modifier = Modifier
+                              .fillMaxWidth()
+                              .clickable {
+                                selectedHostIp = host.ip
+                                candidateHostIps = listOf(host.ip)
+                                selectedHostPort = host.port.toString()
+                                selectedFingerprint = host.fingerprintHex
+                                wifiStatus = "Selected ${host.name}. Enter the 6-digit pairing code from Windows."
+                              }
+                          ) {
+                            Column(modifier = Modifier.padding(13.dp)) {
+                              Text(host.name, style = MaterialTheme.typography.titleSmall)
+                              Spacer(Modifier.height(2.dp))
+                              Text(
+                                if (isSelected) "Selected — enter the 6-digit code below" else "Tap to select",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                              )
                             }
-                        ) {
-                          Column(modifier = Modifier.padding(13.dp)) {
-                            Text(host.name, style = MaterialTheme.typography.titleSmall)
-                            Spacer(Modifier.height(2.dp))
-                            Text(
-                              if (isSelected) "Selected — enter the 6-digit code below" else "Tap to select",
-                              style = MaterialTheme.typography.labelSmall,
-                              color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
                           }
                         }
                       }
                     }
-                  }
 
-                  Spacer(Modifier.height(13.dp))
-                  OutlinedTextField(
-                    value = pairingCode,
-                    onValueChange = { pairingCode = it.filter(Char::isDigit).take(6) },
-                    label = { Text("6-digit pairing code") },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    modifier = Modifier.fillMaxWidth()
-                  )
-                  Spacer(Modifier.height(13.dp))
-                  Button(
-                    onClick = ::connectOverWifi,
-                    enabled = !wifiConnecting && !wifiConnected && pairingCode.length == 6,
-                    modifier = Modifier.fillMaxWidth()
-                  ) {
-                    Text(if (wifiConnecting) "Connecting over Wi-Fi…" else "Connect over Wi-Fi")
+                    Spacer(Modifier.height(13.dp))
+                    OutlinedTextField(
+                      value = pairingCode,
+                      onValueChange = { pairingCode = it.filter(Char::isDigit).take(6) },
+                      label = { Text("6-digit pairing code") },
+                      singleLine = true,
+                      keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                      modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(Modifier.height(13.dp))
+                    Button(
+                      onClick = ::connectOverWifi,
+                      enabled = !wifiConnecting && !wifiConnected && pairingCode.length == 6,
+                      modifier = Modifier.fillMaxWidth()
+                    ) {
+                      Text(if (wifiConnecting) "Connecting over Wi-Fi…" else "Connect over Wi-Fi")
+                    }
                   }
-                  if (wifiConnected) {
+                  if (wifiConnected && !sessionActiveUi) {
                     Spacer(Modifier.height(8.dp))
                     OutlinedButton(onClick = ::disconnectWifi, modifier = Modifier.fillMaxWidth()) {
                       Text("Disconnect Wi-Fi")
@@ -588,87 +692,59 @@ class MainActivity : ComponentActivity() {
                 }
               }
 
-              Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = cardShape,
-                colors = cardColors,
-                border = cardBorder
-              ) {
-                Column(modifier = Modifier.padding(21.dp)) {
-                  Text("USB connection", style = MaterialTheme.typography.titleMedium)
-                  Spacer(Modifier.height(5.dp))
-                  Text(connectionStatus, style = MaterialTheme.typography.bodyMedium)
-                  Spacer(Modifier.height(8.dp))
-                  val debug = usbDebugState
-                  if (debug != null && (!debug.developerOptionsEnabled || !debug.usbDebuggingEnabled)) {
-                    Text(
-                      if (!debug.developerOptionsEnabled) {
-                        "Developer options & USB debugging are off (${debug.brandLabel}):"
-                      } else {
-                        "USB debugging is off (${debug.brandLabel}):"
-                      },
-                      style = MaterialTheme.typography.labelMedium,
-                      color = MaterialTheme.colorScheme.error
-                    )
-                    Spacer(Modifier.height(5.dp))
-                    debug.steps.forEachIndexed { idx, step ->
-                      Text(
-                        "${idx + 1}. $step",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                      )
-                    }
-                    Spacer(Modifier.height(13.dp))
-                    if (debug.developerOptionsEnabled) {
-                      Button(onClick = { UsbDebuggingHelper.openDeveloperOptions(this@MainActivity) }) {
-                        Text("Open Developer options")
-                      }
-                    } else {
-                      Button(onClick = { UsbDebuggingHelper.openAboutPhone(this@MainActivity) }) {
-                        Text("Open About phone")
-                      }
-                    }
-                  } else {
-                    Text(
-                      "USB debugging is on. Plug in USB, then click Connect USB phone on Windows.",
-                      style = MaterialTheme.typography.labelSmall,
-                      color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                  }
-                }
-              }
-
-              if (sessionActiveUi) {
-                Surface(
+              if (showUsbOptions) {
+                Card(
                   modifier = Modifier.fillMaxWidth(),
                   shape = cardShape,
-                  color = MaterialTheme.colorScheme.primaryContainer,
-                  border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary)
+                  colors = cardColors,
+                  border = cardBorder
                 ) {
-                  Row(
-                    modifier = Modifier.padding(13.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                  ) {
-                    Column(modifier = Modifier.weight(1f).padding(end = 13.dp)) {
+                  Column(modifier = Modifier.padding(21.dp)) {
+                    Text("Connect with USB", style = MaterialTheme.typography.titleMedium)
+                    Spacer(Modifier.height(5.dp))
+                    Text(
+                      "USB debugging is needed only for USB connection and phone control. Only approve your own PC.",
+                      style = MaterialTheme.typography.bodyMedium,
+                      color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Text(connectionStatus, style = MaterialTheme.typography.bodyMedium)
+                    Spacer(Modifier.height(8.dp))
+                    val debug = usbDebugState
+                    if (debug != null && (!debug.developerOptionsEnabled || !debug.usbDebuggingEnabled)) {
                       Text(
-                        if (shareOnlySession) "Share session active ($activeTransport)" else "Connected ($activeTransport)",
-                        style = MaterialTheme.typography.titleSmall
+                        if (!debug.developerOptionsEnabled) {
+                          "Developer options & USB debugging are off (${debug.brandLabel}):"
+                        } else {
+                          "USB debugging is off (${debug.brandLabel}):"
+                        },
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.error
                       )
+                      Spacer(Modifier.height(5.dp))
+                      debug.steps.forEachIndexed { idx, step ->
+                        Text(
+                          "${idx + 1}. $step",
+                          style = MaterialTheme.typography.bodyMedium,
+                          color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                      }
+                      Spacer(Modifier.height(13.dp))
+                      if (debug.developerOptionsEnabled) {
+                        Button(onClick = { UsbDebuggingHelper.openDeveloperOptions(this@MainActivity) }) {
+                          Text("Open Android settings")
+                        }
+                      } else {
+                        Button(onClick = { UsbDebuggingHelper.openAboutPhone(this@MainActivity) }) {
+                          Text("Open About phone")
+                        }
+                      }
+                    } else {
                       Text(
-                        if (shareOnlySession) "Clipboard sync & file drop ready (single laptop screen kept)."
-                        else "Clipboard sync & file sharing ready.",
+                        "USB debugging is on. Plug in USB, then click Connect USB phone on Windows.",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                       )
-                      Text(
-                        "Allow notifications to keep session controls available when AShare is in the background.",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                      )
-                    }
-                    Button(onClick = ::disconnectActiveSession) {
-                      Text("Disconnect")
                     }
                   }
                 }
@@ -1211,7 +1287,16 @@ class MainActivity : ComponentActivity() {
     ) {
       if (!notificationPermissionAsked) {
         notificationPermissionAsked = true
-        notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        runOnUiThread {
+          android.app.AlertDialog.Builder(this)
+            .setTitle("Allow notifications?")
+            .setMessage("AShare uses a notification so you can disconnect or change audio while the session is running.")
+            .setPositiveButton("Allow") { _, _ ->
+              notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+            .setNegativeButton("Not now", null)
+            .show()
+        }
       }
       return
     }

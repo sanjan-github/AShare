@@ -22,6 +22,7 @@ public partial class MainWindow : Window
     private const string ModeControlPhone = "control_phone";
     private const string ModeMusicShare = "music_share";
     private const string ModeShare = "share";
+    private const string ModeMore = "more";
     private const string ClipboardInternalDropFormat = "AShare.InternalFileDrop";
     private const string ThemeSystem = "system";
     private const string ThemeLight = "light";
@@ -123,7 +124,10 @@ public partial class MainWindow : Window
     private readonly MusicShareController musicController = new();
     private readonly SemaphoreSlim displaySwitchLock = new(1, 1);
     private readonly ClipboardSyncGuard clipboardGuard = new();
+    private sealed record RecentTransferEntry(string FileName, string Direction, string TimeText);
+
     private readonly ObservableCollection<ReceivedShareItem> receivedShareFiles = [];
+    private readonly ObservableCollection<RecentTransferEntry> recentTransfers = [];
     private readonly ReverseShareReceiver reverseShareReceiver = new();
     private readonly ExtendedScreenDropDock extendedDropDock = new();
     private IReadOnlyList<AdbDevice> knownControlDevices = Array.Empty<AdbDevice>();
@@ -139,12 +143,16 @@ public partial class MainWindow : Window
     private bool isApplyingSettingsUi;
     private bool closeAfterCleanup;
     private bool serviceReady;
+    private int wizardStep = 1;
+    private bool connectionInProgress;
+    private string? connectionFailedMessage;
 
     public MainWindow()
     {
         settings = LoadSettings();
         InitializeComponent();
         ShareReceivedItemsControl.ItemsSource = receivedShareFiles;
+        RecentTransfersItemsControl.ItemsSource = recentTransfers;
         ApplyUiFromSettings();
 
         Loaded += MainWindow_Loaded;
@@ -177,6 +185,8 @@ public partial class MainWindow : Window
                     : ShareProtocol.SessionModeSecondScreen);
 
                 ShareDisconnectButton.IsEnabled = true;
+                connectionInProgress = false;
+                connectionFailedMessage = null;
                 if (shareOnly)
                 {
                     WifiStatus.Text = "Phone connected over Wi-Fi (Share mode — single screen kept).";
@@ -187,11 +197,17 @@ public partial class MainWindow : Window
                 else
                 {
                     ShareConnectionStatus.Text = "Connected over Wi-Fi (Second Screen + Share ready).";
+                    if (FirstLaunchGuideCard.Visibility == Visibility.Visible && wizardStep == 3)
+                    {
+                        SetWizardStep(4);
+                    }
                     await TryStartWifiStreamingIfDisplayActiveAsync();
                 }
             }
             catch (Exception exception)
             {
+                connectionInProgress = false;
+                connectionFailedMessage = exception.Message;
                 WifiStatus.Text = $"Could not start Wi-Fi session: {exception.Message}";
                 ShareConnectionStatus.Text = WifiStatus.Text;
             }
@@ -316,7 +332,15 @@ public partial class MainWindow : Window
 
             SyncAudioRouteRadio(settings.PreferredAudioRoute);
             RememberChoiceCheckBox.IsChecked = settings.RememberLastMode;
-            FirstLaunchGuideCard.Visibility = settings.OnboardingDismissed ? Visibility.Collapsed : Visibility.Visible;
+            if (settings.OnboardingDismissed)
+            {
+                FirstLaunchGuideCard.Visibility = Visibility.Collapsed;
+            }
+            else
+            {
+                SetWizardStep(1);
+                FirstLaunchGuideCard.Visibility = Visibility.Visible;
+            }
             if (string.Equals(settings.ControlPhoneMode, "alt", StringComparison.OrdinalIgnoreCase))
             {
                 ControlModeAltCaptureRadio.IsChecked = true;
@@ -380,6 +404,7 @@ public partial class MainWindow : Window
             ModeControlPhone => ModeControlPhone,
             ModeMusicShare => ModeMusicShare,
             ModeShare => ModeShare,
+            ModeMore => ModeMore,
             _ => ModeSecondScreen
         };
 
@@ -387,18 +412,20 @@ public partial class MainWindow : Window
         var isControl = currentMode == ModeControlPhone;
         var isMusic = currentMode == ModeMusicShare;
         var isShare = currentMode == ModeShare;
+        var isMore = currentMode == ModeMore;
 
         SecondScreenPanel.Visibility = isScreen ? Visibility.Visible : Visibility.Collapsed;
         ControlPhonePanel.Visibility = isControl ? Visibility.Visible : Visibility.Collapsed;
         MusicSharePanel.Visibility = isMusic ? Visibility.Visible : Visibility.Collapsed;
         SharePanel.Visibility = isShare ? Visibility.Visible : Visibility.Collapsed;
+        MorePanel.Visibility = isMore ? Visibility.Visible : Visibility.Collapsed;
 
         ModeSecondScreenButton.Style = (Style)FindResource(isScreen ? "PrimaryAccentButton" : "SecondarySurfaceButton");
         ModeControlPhoneButton.Style = (Style)FindResource(isControl ? "PrimaryAccentButton" : "SecondarySurfaceButton");
-        ModeMusicShareButton.Style = (Style)FindResource(isMusic ? "PrimaryAccentButton" : "SecondarySurfaceButton");
         ModeShareButton.Style = (Style)FindResource(isShare ? "PrimaryAccentButton" : "SecondarySurfaceButton");
+        ModeMoreButton.Style = (Style)FindResource(isMore || isMusic ? "PrimaryAccentButton" : "SecondarySurfaceButton");
 
-        if (savePreference && settings.RememberLastMode && !isApplyingSettingsUi)
+        if (savePreference && settings.RememberLastMode && !isApplyingSettingsUi && !isMore)
         {
             settings.DefaultMode = currentMode;
             SaveSettings();
@@ -417,47 +444,93 @@ public partial class MainWindow : Window
             (wifiHost.IsConnected && !wifiHost.IsShareOnly);
         var controlRunning = IsAnyPhoneControlRunning;
         var musicRunning = musicController.IsRunning;
-        if (!linkConnected && !controlRunning && !musicRunning)
+        var anyActive = linkConnected || controlRunning || musicRunning;
+
+        SessionBar.Visibility = Visibility.Visible;
+
+        if (anyActive)
         {
-            SessionBar.Visibility = Visibility.Collapsed;
+            connectionInProgress = false;
+            connectionFailedMessage = null;
+            SessionStateIcon.Text = "●";
+            SessionStateIcon.SetResourceReference(TextBlock.ForegroundProperty, "AccentBrush");
+            SessionBar.SetResourceReference(Border.BorderBrushProperty, "AccentBrush");
+
+            var parts = new List<string>();
+            if (phoneConnection.IsConnected)
+            {
+                parts.Add(phoneConnection.IsShareOnly ? "Connected over USB • Send files & text" : "Connected over USB • Extend screen");
+            }
+            if (wifiHost.IsConnected)
+            {
+                parts.Add(wifiHost.IsShareOnly ? "Connected over Wi-Fi • Send files & text" : "Connected over Wi-Fi • Extend screen");
+            }
+            if (controlRunning)
+            {
+                parts.Add("Controlling phone");
+            }
+            if (musicRunning)
+            {
+                parts.Add("Sharing phone audio");
+            }
+            SessionBarStatus.Text = string.Join("  •  ", parts);
+            SessionBarDetail.Visibility = Visibility.Collapsed;
+            SessionPrimaryActionButton.Visibility = Visibility.Collapsed;
+            SessionBarActions.Visibility = Visibility.Visible;
+            SessionHelpButton.Visibility = Visibility.Collapsed;
+            SessionSwitchAudioButton.Visibility = virtualScreenSession ? Visibility.Visible : Visibility.Collapsed;
+            SessionSwitchAudioButton.Content = GetSelectedAudioMode() == 1
+                ? "Audio: Laptop only"
+                : "Audio: Phone + Laptop";
+            var activeCount = (linkConnected ? 1 : 0) + (controlRunning ? 1 : 0) + (musicRunning ? 1 : 0);
+            SessionDisconnectButton.Content = activeCount > 1
+                ? "Disconnect all"
+                : controlRunning ? "Stop control" : musicRunning ? "Stop audio" : "Disconnect";
             return;
         }
 
-        SessionBar.Visibility = Visibility.Visible;
-        var parts = new List<string>();
-        if (phoneConnection.IsConnected)
-        {
-            parts.Add(phoneConnection.IsShareOnly ? "USB Share active" : "USB Second Screen active");
-        }
-        if (wifiHost.IsConnected)
-        {
-            parts.Add(wifiHost.IsShareOnly ? "Wi-Fi Share active" : "Wi-Fi Second Screen active");
-        }
-        if (controlRunning)
-        {
-            parts.Add("Phone Control active");
-        }
-        if (musicRunning)
-        {
-            parts.Add("Music Share active");
-        }
-        SessionBarStatus.Text = string.Join("  •  ", parts);
+        SessionBarActions.Visibility = Visibility.Collapsed;
+        SessionSwitchAudioButton.Visibility = Visibility.Collapsed;
 
-        SessionSwitchModeButton.Content = currentMode switch
+        if (!string.IsNullOrEmpty(connectionFailedMessage))
         {
-            ModeSecondScreen => "Go to Control Phone",
-            ModeControlPhone => "Go to Music Share",
-            ModeMusicShare => "Go to Share",
-            _ => "Go to Second Screen"
-        };
-        SessionSwitchAudioButton.Visibility = virtualScreenSession ? Visibility.Visible : Visibility.Collapsed;
-        SessionSwitchAudioButton.Content = GetSelectedAudioMode() == 1
-            ? "Audio: Laptop only"
-            : "Audio: Phone + Laptop";
-        var activeCount = (linkConnected ? 1 : 0) + (controlRunning ? 1 : 0) + (musicRunning ? 1 : 0);
-        SessionDisconnectButton.Content = activeCount > 1
-            ? "Disconnect all"
-            : controlRunning ? "Stop control" : musicRunning ? "Stop music" : "Disconnect";
+            SessionStateIcon.Text = "▲";
+            SessionStateIcon.SetResourceReference(TextBlock.ForegroundProperty, "ErrorBrush");
+            SessionBar.SetResourceReference(Border.BorderBrushProperty, "ErrorBrush");
+            SessionBarStatus.Text = "We could not connect to your phone";
+            SessionBarDetail.Text = "Common causes: devices not on the same Wi-Fi, Windows Firewall blocked AShare, or the pairing code expired.";
+            SessionBarDetail.Visibility = Visibility.Visible;
+            SessionPrimaryActionButton.Content = "Try again";
+            SessionPrimaryActionButton.Visibility = Visibility.Visible;
+            SessionBarActions.Visibility = Visibility.Visible;
+            SessionHelpButton.Visibility = Visibility.Visible;
+            SessionDisconnectButton.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        SessionDisconnectButton.Visibility = Visibility.Visible;
+        SessionHelpButton.Visibility = Visibility.Collapsed;
+
+        if (connectionInProgress)
+        {
+            SessionStateIcon.Text = "◌";
+            SessionStateIcon.SetResourceReference(TextBlock.ForegroundProperty, "AccentBrush");
+            SessionBar.SetResourceReference(Border.BorderBrushProperty, "AccentBrush");
+            SessionBarStatus.Text = "Connecting to your phone…";
+            SessionBarDetail.Text = "Checking Wi-Fi and pairing code.";
+            SessionBarDetail.Visibility = Visibility.Visible;
+            SessionPrimaryActionButton.Content = "Cancel";
+            SessionPrimaryActionButton.Visibility = Visibility.Visible;
+            return;
+        }
+
+        SessionStateIcon.Text = "○";
+        SessionStateIcon.SetResourceReference(TextBlock.ForegroundProperty, "TextMutedBrush");
+        SessionBar.SetResourceReference(Border.BorderBrushProperty, "BorderBrush");
+        SessionBarStatus.Text = "Phone not connected";
+        SessionBarDetail.Visibility = Visibility.Collapsed;
+        SessionPrimaryActionButton.Content = "Connect phone";
+        SessionPrimaryActionButton.Visibility = Visibility.Visible;
     }
 
     private void ApplyTheme(string themeMode)
@@ -571,6 +644,76 @@ public partial class MainWindow : Window
         SaveSettings();
     }
 
+    private void SetWizardStep(int step)
+    {
+        wizardStep = Math.Clamp(step, 1, 4);
+        WizardStepLabel.Text = $"Step {wizardStep} of 4";
+        WizardProgress.Value = wizardStep * 25;
+        WizardStep1Panel.Visibility = wizardStep == 1 ? Visibility.Visible : Visibility.Collapsed;
+        WizardStep2Panel.Visibility = wizardStep == 2 ? Visibility.Visible : Visibility.Collapsed;
+        WizardStep3Panel.Visibility = wizardStep == 3 ? Visibility.Visible : Visibility.Collapsed;
+        WizardStep4Panel.Visibility = wizardStep == 4 ? Visibility.Visible : Visibility.Collapsed;
+        if (wizardStep == 3)
+        {
+            WizardHelpBox.Visibility = Visibility.Collapsed;
+            WizardConnectStatus.Text = "Open AShare on your phone and scan this code (both devices on the same Wi-Fi).";
+        }
+    }
+
+    private void WizardGoalSecondScreenButton_Click(object sender, RoutedEventArgs e)
+    {
+        SwitchMode(ModeSecondScreen, savePreference: false);
+        SetWizardStep(2);
+    }
+
+    private void WizardGoalShareButton_Click(object sender, RoutedEventArgs e)
+    {
+        SwitchMode(ModeShare);
+        FirstLaunchGuideCard.Visibility = Visibility.Collapsed;
+        settings.OnboardingDismissed = true;
+        SaveSettings();
+    }
+
+    private void WizardGoalControlButton_Click(object sender, RoutedEventArgs e)
+    {
+        SwitchMode(ModeControlPhone);
+        FirstLaunchGuideCard.Visibility = Visibility.Collapsed;
+        settings.OnboardingDismissed = true;
+        SaveSettings();
+    }
+
+    private void WizardStep2NextButton_Click(object sender, RoutedEventArgs e)
+    {
+        SetWizardStep(3);
+    }
+
+    private void WizardBackButton_Click(object sender, RoutedEventArgs e)
+    {
+        SetWizardStep(wizardStep - 1);
+    }
+
+    private void WizardHelpButton_Click(object sender, RoutedEventArgs e)
+    {
+        WizardHelpBox.Visibility = WizardHelpBox.Visibility == Visibility.Visible
+            ? Visibility.Collapsed
+            : Visibility.Visible;
+    }
+
+    private void WizardSendFileButton_Click(object sender, RoutedEventArgs e)
+    {
+        FirstLaunchGuideCard.Visibility = Visibility.Collapsed;
+        settings.OnboardingDismissed = true;
+        SaveSettings();
+        SwitchMode(ModeShare);
+    }
+
+    private void ShowWizardAgainButton_Click(object sender, RoutedEventArgs e)
+    {
+        SetWizardStep(1);
+        FirstLaunchGuideCard.Visibility = Visibility.Visible;
+        SwitchMode(ModeSecondScreen, savePreference: false);
+    }
+
     private void ModeSecondScreenButton_Click(object sender, RoutedEventArgs e)
     {
         SwitchMode(ModeSecondScreen);
@@ -589,6 +732,42 @@ public partial class MainWindow : Window
     private void ModeShareButton_Click(object sender, RoutedEventArgs e)
     {
         SwitchMode(ModeShare);
+    }
+
+    private void ModeMoreButton_Click(object sender, RoutedEventArgs e)
+    {
+        SwitchMode(ModeMore, savePreference: false);
+    }
+
+    private async void SessionPrimaryActionButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (connectionInProgress)
+        {
+            connectionInProgress = false;
+            UpdateSessionBar();
+            return;
+        }
+
+        if (!string.IsNullOrEmpty(connectionFailedMessage))
+        {
+            connectionFailedMessage = null;
+            await StartWifiPairingAsync();
+            UpdateSessionBar();
+            return;
+        }
+
+        SwitchMode(ModeSecondScreen, savePreference: false);
+        if (WifiPairingPanel.Visibility != Visibility.Visible)
+        {
+            await StartWifiPairingAsync();
+        }
+    }
+
+    private void SessionHelpButton_Click(object sender, RoutedEventArgs e)
+    {
+        SetWizardStep(3);
+        WizardHelpBox.Visibility = Visibility.Visible;
+        FirstLaunchGuideCard.Visibility = Visibility.Visible;
     }
 
     private void ThemeCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -616,17 +795,6 @@ public partial class MainWindow : Window
             settings.DefaultMode = currentMode;
         }
         SaveSettings();
-    }
-
-    private void SessionSwitchModeButton_Click(object sender, RoutedEventArgs e)
-    {
-        SwitchMode(currentMode switch
-        {
-            ModeSecondScreen => ModeControlPhone,
-            ModeControlPhone => ModeMusicShare,
-            ModeMusicShare => ModeShare,
-            _ => ModeSecondScreen
-        });
     }
 
     private void SessionSwitchAudioButton_Click(object sender, RoutedEventArgs e)
@@ -791,18 +959,24 @@ public partial class MainWindow : Window
             var qrBitmap = QrCodeGenerator.Render(info.QrPayload);
             WifiQrImage.Source = qrBitmap;
             ShareWifiQrImage.Source = qrBitmap;
+            WizardQrImage.Source = qrBitmap;
             WifiCodeText.Text = info.PairingCode;
             ShareWifiCodeText.Text = info.PairingCode;
+            WizardCodeText.Text = info.PairingCode;
             WifiNetworkText.Text = $"On same Wi-Fi or hotspot • IPs: {string.Join(", ", info.CandidateIps)}";
             WifiPairingPanel.Visibility = Visibility.Visible;
             ShareWifiPairingPanel.Visibility = Visibility.Visible;
             WifiStatus.Text = "Scan the QR code in AShare on your phone, or enter the 6-digit code.";
+            connectionFailedMessage = null;
+            UpdateSessionBar();
         }
         catch (Exception exception) when (exception is IOException or SocketException)
         {
             WifiPairingPanel.Visibility = Visibility.Collapsed;
             ShareWifiPairingPanel.Visibility = Visibility.Collapsed;
             WifiStatus.Text = exception.Message;
+            connectionFailedMessage = exception.Message;
+            UpdateSessionBar();
         }
     }
 
@@ -825,6 +999,9 @@ public partial class MainWindow : Window
     {
         ConnectPhoneButton.IsEnabled = false;
         ShareConnectUsbButton.IsEnabled = false;
+        connectionInProgress = true;
+        connectionFailedMessage = null;
+        UpdateSessionBar();
         var connected = false;
         try
         {
@@ -834,6 +1011,7 @@ public partial class MainWindow : Window
                 ShareConnectionStatus.Text = status;
             });
             connected = true;
+            connectionInProgress = false;
             DisconnectPhoneButton.IsEnabled = true;
             ShareDisconnectButton.IsEnabled = true;
 
@@ -862,9 +1040,11 @@ public partial class MainWindow : Window
                 connected = false;
                 try { await phoneConnection.DisconnectAsync(); } catch { }
             }
+            connectionInProgress = false;
             var msg = exception is SocketException
                 ? "Could not reach AShare on the phone. Open AShare on your phone and keep it on screen."
                 : exception.Message;
+            connectionFailedMessage = msg;
             PhoneStatus.Text = msg;
             ShareConnectionStatus.Text = msg;
             DisconnectPhoneButton.IsEnabled = false;
@@ -872,7 +1052,9 @@ public partial class MainWindow : Window
         }
         finally
         {
+            connectionInProgress = false;
             ConnectPhoneButton.IsEnabled = !connected;
+            UpdateSessionBar();
             ShareConnectUsbButton.IsEnabled = !connected;
             UpdateSessionBar();
         }
@@ -960,17 +1142,17 @@ public partial class MainWindow : Window
             var edgeName = GetSelectedPhoneEdge() == PhoneScreenEdge.Right ? "right" : "left";
             var returnDirection = GetSelectedPhoneEdge() == PhoneScreenEdge.Right ? "left" : "right";
             ControlAltHint.Text =
-                $"Cross-paste works automatically (Ctrl+C / Ctrl+V both ways). Move mouse past the {edgeName} edge to control phone, or drag files to that edge to send (push {returnDirection} to return; Esc = Back, Win = Home, Win+Tab = Recent).";
+                $"Move your mouse past the {edgeName} edge of your PC screen to enter the phone. Move {returnDirection} to return. Copy & paste works both ways.";
         }
         else if (isAltCapture)
         {
             ControlAltHint.Text =
-                "Click inside the AShare control window to send mouse & keyboard smoothly (auto clipboard sync active). Keys: Alt = release mouse to Windows • Win = Home • Win+Tab = Recent apps • Alt+B = Back.";
+                "Move your mouse over the phone window to control your phone. Press Alt to release the mouse back to your PC.";
         }
         else
         {
             ControlAltHint.Text =
-                "Move mouse freely in and out of the phone window without pressing Alt (auto clipboard sync active; drop files onto the mirror window to send). Shortcuts: Shift+Right-click (or Alt+B) = Back • Win = Home • Win+Tab = Recent apps.";
+                "Move your mouse freely in and out of the phone window without pressing Alt. Shift + Right-click (or Alt + B) goes Back.";
         }
     }
 
@@ -1593,6 +1775,16 @@ public partial class MainWindow : Window
         await TrySetClipboardTextWithRetryAsync(lastSyncedClipPreview);
     }
 
+    private void RecordRecentTransfer(string fileName, string direction)
+    {
+        recentTransfers.Insert(0, new RecentTransferEntry(fileName, direction, DateTime.Now.ToString("HH:mm")));
+        while (recentTransfers.Count > 12)
+        {
+            recentTransfers.RemoveAt(recentTransfers.Count - 1);
+        }
+        RecentTransfersEmptyText.Visibility = Visibility.Collapsed;
+    }
+
     private void HandleShareProgress(ShareTransferProgress progress)
     {
         _ = Dispatcher.BeginInvoke(() =>
@@ -1603,6 +1795,17 @@ public partial class MainWindow : Window
                 ShareTransferProgress.Visibility = Visibility.Collapsed;
                 ShareTransferStatus.Text =
                     $"{progress.Direction} {progress.FileName} ({ShareProtocol.FormatBytes(progress.TotalBytes)}).";
+
+                var isSent = progress.Direction.Contains("Sent", StringComparison.OrdinalIgnoreCase) ||
+                             progress.Direction.Contains("Sending", StringComparison.OrdinalIgnoreCase);
+                if (isSent)
+                {
+                    ShareConfirmationTitle.Text = "Sent successfully";
+                    ShareConfirmationDetail.Text = $"{progress.FileName} was saved on your phone in Pictures/AShare, Movies/AShare, or Downloads/AShare.";
+                    ShareConfirmationOpenButton.Visibility = Visibility.Collapsed;
+                    ShareConfirmationBanner.Visibility = Visibility.Visible;
+                    RecordRecentTransfer(progress.FileName, "Sent to phone");
+                }
                 return;
             }
 
@@ -1633,6 +1836,11 @@ public partial class MainWindow : Window
             }
             ShareReceivedEmptyText.Visibility = Visibility.Collapsed;
             ShareConnectionStatus.Text = $"Received {item.FileName} into Downloads\\AShare.";
+            ShareConfirmationTitle.Text = "Received successfully";
+            ShareConfirmationDetail.Text = $"{item.FileName} was saved on your PC in Downloads\\AShare.";
+            ShareConfirmationOpenButton.Visibility = Visibility.Visible;
+            ShareConfirmationBanner.Visibility = Visibility.Visible;
+            RecordRecentTransfer(item.FileName, "Received on PC");
         });
     }
 

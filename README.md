@@ -13,7 +13,7 @@ AShare is not currently available in Google Play. Download it from the project's
 
 1. Open AShare on your PC and phone.
 2. Connect both devices to the same Wi-Fi network. If you do not have Wi-Fi, turn on the hotspot on either device and connect the other one to it.
-3. In AShare on Windows, choose **Second Screen**.
+3. On Windows, follow the 4-step first-run guide (**Set up Second Screen**), or choose **Extend screen**.
 4. On your phone, tap **Scan QR code** and scan the code shown on your PC.
 5. When Windows asks to complete AShare's one-time display setup, approve it. AShare needs this component to create an extra screen. After setup, you can use it without administrator approval.
 
@@ -26,10 +26,10 @@ You do not need to change Android's developer settings for this Wi-Fi setup. Kee
 
 ## What AShare can do
 
-- **Second Screen:** Extend your Windows desktop onto your phone and use its touchscreen.
-- **Control Phone:** Use your PC's mouse and keyboard on your phone, with optional screen mirroring.
-- **Music Share:** Play phone audio through your PC and control playback from Windows.
-- **Share:** Transfer files and copied text between your devices.
+- **Extend screen:** Use your phone as a second Windows display with touch support.
+- **Control phone:** Use your PC's mouse and keyboard on your phone, with optional screen mirroring.
+- **Send files & text:** Transfer files and copied text between your devices, with recent transfer history and folder confirmations.
+- **More → Share phone audio:** Play phone audio through your PC and control playback from Windows.
 
 Files sent from Android to Windows are saved in `Downloads\AShare`. Files sent to Android are saved in the `AShare` folder under Downloads, Pictures, or Movies, depending on the file type. Transfers use the direct USB or local Wi-Fi connection between your devices; AShare does not send them through an AShare cloud service.
 
@@ -79,7 +79,7 @@ To publish the Windows package and checksums:
 powershell -ExecutionPolicy Bypass -File .\windows\installer\Build-AShareInstaller.ps1
 ```
 
-This creates a self-contained Windows x64 portable ZIP. The current public v1.0 release still contains the older framework-dependent package.
+This creates the self-contained Windows setup installer (`AShare-Setup-1.0.0.exe` when Inno Setup 6 is installed), a self-contained Windows x64 portable ZIP, and `SHA256SUMS.txt` in `dist\`. The current public v1.0 release still contains the older framework-dependent package until updated.
 
 </details>
 
