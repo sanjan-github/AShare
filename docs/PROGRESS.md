@@ -54,6 +54,7 @@
 - [x] Add `AShare.Service` background Windows Service (`AShareService`) so normal users run AShare with zero Admin prompts after one-time setup, and auto-recover Code 43 safely without spamming the driver pipe.
 - [x] Redesign Windows and Android home screens to a clean, calm layout with Settings panels and remove the incompatible `Virtual-Audio-Driver` (`Code 52` / `0xC0000428`).
 - [x] Confirm one-time Windows service setup, zero-Admin launch, Wi-Fi QR pairing, touch input, and audio routing (**Phone + Laptop** / **Laptop only**) on-device. Owner confirmed everything is working well.
+- [x] Automatically turn off and unplug the virtual screen (`SET_OFF` via `AShareService` + internal topology fallback) on USB/Wi-Fi disconnect, unexpected stream drop, app launch cleanup, and app exit so no phantom second monitor stays attached.
 
 ## Phase 8 — Control Phone mode
 

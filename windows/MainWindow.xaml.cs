@@ -127,12 +127,16 @@ public partial class MainWindow : Window
         Loaded += MainWindow_Loaded;
         SystemEvents.UserPreferenceChanged += SystemEvents_UserPreferenceChanged;
 
-        phoneConnection.StatusChanged += status => Dispatcher.BeginInvoke(() =>
+        phoneConnection.StatusChanged += status => Dispatcher.BeginInvoke(async () =>
         {
             PhoneStatus.Text = status;
             MainStatus.Text = "Ready — scan the QR code or connect a USB cable.";
             ConnectPhoneButton.IsEnabled = true;
             DisconnectPhoneButton.IsEnabled = false;
+            if (!phoneConnection.IsConnected && !wifiHost.IsConnected)
+            {
+                await TurnVirtualScreenOffSafelyAsync();
+            }
             UpdateSessionBar();
         });
 
@@ -152,12 +156,16 @@ public partial class MainWindow : Window
             }
         });
 
-        wifiHost.StatusChanged += status => Dispatcher.BeginInvoke(() =>
+        wifiHost.StatusChanged += status => Dispatcher.BeginInvoke(async () =>
         {
             WifiStatus.Text = status;
             if (status.Contains("disconnected", StringComparison.OrdinalIgnoreCase))
             {
                 MainStatus.Text = "Ready — scan the QR code or connect a USB cable.";
+                if (!phoneConnection.IsConnected && !wifiHost.IsConnected)
+                {
+                    await TurnVirtualScreenOffSafelyAsync();
+                }
             }
             UpdateSessionBar();
         });
@@ -508,6 +516,7 @@ public partial class MainWindow : Window
 
     private async void SessionDisconnectButton_Click(object sender, RoutedEventArgs e)
     {
+        var screenWasConnected = phoneConnection.IsConnected || wifiHost.IsConnected;
         SessionDisconnectButton.IsEnabled = false;
         try
         {
@@ -522,6 +531,10 @@ public partial class MainWindow : Window
             {
                 await wifiHost.StopStreamingAsync();
                 WifiStatus.Text = "Wi-Fi session disconnected. Scan the QR code or enter the pairing code.";
+            }
+            if (screenWasConnected)
+            {
+                await TurnVirtualScreenOffSafelyAsync();
             }
             if (IsAnyPhoneControlRunning)
             {
@@ -563,6 +576,11 @@ public partial class MainWindow : Window
 
         SetupView.Visibility = Visibility.Collapsed;
         MainView.Visibility = Visibility.Visible;
+        if (!phoneConnection.IsConnected && !wifiHost.IsConnected &&
+            VirtualDisplayLocator.FindVirtualDisplay() is not null)
+        {
+            await TurnVirtualScreenOffSafelyAsync();
+        }
         await StartWifiPairingAsync();
         await RefreshControlDevicesAsync();
     }
@@ -661,6 +679,10 @@ public partial class MainWindow : Window
     {
         DisconnectPhoneButton.IsEnabled = false;
         await phoneConnection.DisconnectAsync();
+        if (!wifiHost.IsConnected)
+        {
+            await TurnVirtualScreenOffSafelyAsync();
+        }
         PhoneStatus.Text = "USB phone disconnected.";
         MainStatus.Text = "Ready — scan the QR code or connect a USB cable.";
         ConnectPhoneButton.IsEnabled = true;
@@ -997,7 +1019,7 @@ public partial class MainWindow : Window
         {
             if (phoneConnection.IsConnected) await phoneConnection.StopStreamingAsync();
             if (wifiHost.IsConnected) await wifiHost.StopStreamingAsync();
-            VirtualDisplayLocator.TryRevertToInternalDisplay();
+            await TurnVirtualScreenOffSafelyAsync();
             SettingsStatus.Text = "Virtual screen turned off.";
         }
         catch (Exception exception)
@@ -1093,6 +1115,36 @@ public partial class MainWindow : Window
         }
     }
 
+    private async Task TurnVirtualScreenOffSafelyAsync()
+    {
+        try
+        {
+            if (!serviceReady)
+            {
+                var status = await serviceClient.TryQueryStatusAsync();
+                serviceReady = status is not null && status != "NO_DRIVER";
+            }
+
+            if (serviceReady)
+            {
+                await serviceClient.SetScreenOffAsync();
+            }
+            else if (IsAdministrator())
+            {
+                await driver.SetDisplayCountAsync(0);
+            }
+        }
+        catch (Exception)
+        {
+            // Fall back to Windows display topology revert below if driver pipe call fails.
+        }
+
+        if (VirtualDisplayLocator.FindVirtualDisplay() is not null)
+        {
+            VirtualDisplayLocator.TryRevertToInternalDisplay();
+        }
+    }
+
     private async Task SetDisplayCountUnifiedAsync(int count)
     {
         if (serviceReady)
@@ -1173,10 +1225,14 @@ public partial class MainWindow : Window
         await phoneConnection.StartStreamingAsync(
             activeDisplay,
             GetSelectedAudioMode(),
-            errorMessage => Dispatcher.BeginInvoke(() =>
+            errorMessage => Dispatcher.BeginInvoke(async () =>
             {
                 PhoneStatus.Text = $"Streaming stopped: {errorMessage}";
                 MainStatus.Text = $"Streaming stopped: {errorMessage}";
+                if (!phoneConnection.IsConnected && !wifiHost.IsConnected)
+                {
+                    await TurnVirtualScreenOffSafelyAsync();
+                }
                 UpdateSessionBar();
             }),
             updated => Dispatcher.BeginInvoke(() =>
@@ -1205,10 +1261,14 @@ public partial class MainWindow : Window
         await wifiHost.StartStreamingAsync(
             activeDisplay,
             GetSelectedAudioMode(),
-            errorMessage => Dispatcher.BeginInvoke(() =>
+            errorMessage => Dispatcher.BeginInvoke(async () =>
             {
                 WifiStatus.Text = $"Wi-Fi streaming stopped: {errorMessage}";
                 MainStatus.Text = $"Wi-Fi streaming stopped: {errorMessage}";
+                if (!phoneConnection.IsConnected && !wifiHost.IsConnected)
+                {
+                    await TurnVirtualScreenOffSafelyAsync();
+                }
                 UpdateSessionBar();
             }),
             updated => Dispatcher.BeginInvoke(() =>
@@ -1227,15 +1287,11 @@ public partial class MainWindow : Window
 
         e.Cancel = true;
         SystemEvents.UserPreferenceChanged -= SystemEvents_UserPreferenceChanged;
-        var wasStreaming = phoneConnection.IsConnected || wifiHost.IsConnected;
         await scrcpyController.StopAsync();
         await seamlessBridge.StopAsync();
         await phoneConnection.DisconnectAsync();
         await wifiHost.StopHostingAsync();
-        if (wasStreaming)
-        {
-            VirtualDisplayLocator.TryRevertToInternalDisplay();
-        }
+        await Task.WhenAny(TurnVirtualScreenOffSafelyAsync(), Task.Delay(2500));
         closeAfterCleanup = true;
         _ = Dispatcher.BeginInvoke(Close);
     }
