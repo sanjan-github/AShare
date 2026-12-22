@@ -137,7 +137,7 @@ internal sealed class SeamlessPhoneControlBridge
     private TcpClient? controlClient;
     private NetworkStream? controlStream;
     private CancellationTokenSource? sessionCts;
-    private Channel<byte[]>? sendChannel;
+    private Channel<BridgeEvent>? sendChannel;
     private Task? writerTask;
     private Task? readerTask;
     private string? forwardedPortSpec;
@@ -153,10 +153,13 @@ internal sealed class SeamlessPhoneControlBridge
     private LowLevelHookProc? keyboardHookDelegate;
 
     private Window? cursorHideWindow;
+    private IntPtr cursorHideHwnd = IntPtr.Zero;
     private Window? edgeBadgeWindow;
     private TextBlock? edgeBadgeText;
 
     private bool isControllingPhone;
+    private bool awaitingAnchorLock;
+    private long anchorLockDeadlineTickMs;
     private bool stopRequested;
     private int anchorX;
     private int anchorY;
@@ -167,6 +170,25 @@ internal sealed class SeamlessPhoneControlBridge
     private readonly List<byte> pressedKeys = new(6);
     private long cooldownUntilTickMs;
     private bool settingCursorProgrammatically;
+
+    private enum BridgeEventKind : byte
+    {
+        MouseMove,
+        MouseReport,
+        KeyboardReport,
+        RawPacket
+    }
+
+    private readonly struct BridgeEvent
+    {
+        public BridgeEventKind Kind { get; init; }
+        public byte Buttons { get; init; }
+        public short Dx { get; init; }
+        public short Dy { get; init; }
+        public sbyte VWheel { get; init; }
+        public sbyte HWheel { get; init; }
+        public byte[]? Payload { get; init; }
+    }
 
     public bool IsRunning => controlClient is { Connected: true } && serverProcess is { HasExited: false };
     public bool IsControllingPhone => isControllingPhone;
@@ -282,7 +304,7 @@ internal sealed class SeamlessPhoneControlBridge
 
             var cts = new CancellationTokenSource();
             sessionCts = cts;
-            sendChannel = Channel.CreateUnbounded<byte[]>(new UnboundedChannelOptions { SingleReader = true });
+            sendChannel = Channel.CreateUnbounded<BridgeEvent>(new UnboundedChannelOptions { SingleReader = true });
             writerTask = Task.Run(() => RunWriterLoopAsync(stream, sendChannel.Reader, cts.Token));
             readerTask = Task.Run(() => RunReaderLoopAsync(stream, proc, stdoutBuilder, stderrBuilder, outputLock, cts.Token));
 
@@ -400,13 +422,71 @@ internal sealed class SeamlessPhoneControlBridge
         throw new TimeoutException("Timed out waiting for phone control service to respond over ADB.");
     }
 
-    private async Task RunWriterLoopAsync(NetworkStream stream, ChannelReader<byte[]> reader, CancellationToken token)
+    private async Task RunWriterLoopAsync(NetworkStream stream, ChannelReader<BridgeEvent> reader, CancellationToken token)
     {
+        var batchBuffer = new MemoryStream(512);
         try
         {
-            await foreach (var packet in reader.ReadAllAsync(token))
+            while (await reader.WaitToReadAsync(token))
             {
-                await stream.WriteAsync(packet, token);
+                batchBuffer.SetLength(0);
+                var hasPendingMove = false;
+                byte pendingButtons = 0;
+                int accumDx = 0;
+                int accumDy = 0;
+
+                void FlushPendingMove()
+                {
+                    if (!hasPendingMove)
+                    {
+                        return;
+                    }
+                    hasPendingMove = false;
+                    while (accumDx != 0 || accumDy != 0)
+                    {
+                        var stepX = (short)Math.Clamp(accumDx, -32767, 32767);
+                        var stepY = (short)Math.Clamp(accumDy, -32767, 32767);
+                        WriteMousePacket(batchBuffer, pendingButtons, stepX, stepY, 0, 0);
+                        accumDx -= stepX;
+                        accumDy -= stepY;
+                    }
+                }
+
+                while (reader.TryRead(out var ev))
+                {
+                    switch (ev.Kind)
+                    {
+                        case BridgeEventKind.MouseMove:
+                            if (hasPendingMove && pendingButtons != ev.Buttons)
+                            {
+                                FlushPendingMove();
+                            }
+                            hasPendingMove = true;
+                            pendingButtons = ev.Buttons;
+                            accumDx += ev.Dx;
+                            accumDy += ev.Dy;
+                            break;
+                        case BridgeEventKind.MouseReport:
+                            FlushPendingMove();
+                            WriteMousePacket(batchBuffer, ev.Buttons, ev.Dx, ev.Dy, ev.VWheel, ev.HWheel);
+                            break;
+                        case BridgeEventKind.KeyboardReport:
+                        case BridgeEventKind.RawPacket:
+                            FlushPendingMove();
+                            if (ev.Payload is not null)
+                            {
+                                batchBuffer.Write(ev.Payload, 0, ev.Payload.Length);
+                            }
+                            break;
+                    }
+                }
+
+                FlushPendingMove();
+
+                if (batchBuffer.Length > 0)
+                {
+                    await stream.WriteAsync(batchBuffer.GetBuffer().AsMemory(0, (int)batchBuffer.Length), token);
+                }
             }
         }
         catch (OperationCanceledException)
@@ -421,6 +501,18 @@ internal sealed class SeamlessPhoneControlBridge
         {
             // Disposed during teardown.
         }
+    }
+
+    private static void WriteMousePacket(MemoryStream destination, byte buttons, short dx, short dy, sbyte vWheel, sbyte hWheel)
+    {
+        Span<byte> report = stackalloc byte[7];
+        report[0] = buttons;
+        BinaryPrimitives.WriteInt16LittleEndian(report.Slice(1, 2), dx);
+        BinaryPrimitives.WriteInt16LittleEndian(report.Slice(3, 2), dy);
+        report[5] = unchecked((byte)vWheel);
+        report[6] = unchecked((byte)hWheel);
+        var packet = BuildUhidInputMessage(MouseUhidId, report);
+        destination.Write(packet, 0, packet.Length);
     }
 
     private async Task RunReaderLoopAsync(
@@ -531,6 +623,7 @@ internal sealed class SeamlessPhoneControlBridge
 
         cursorHideWindow?.Close();
         cursorHideWindow = null;
+        cursorHideHwnd = IntPtr.Zero;
         edgeBadgeWindow?.Close();
         edgeBadgeWindow = null;
         edgeBadgeText = null;
@@ -555,14 +648,14 @@ internal sealed class SeamlessPhoneControlBridge
             };
             cursorHideWindow.SourceInitialized += (_, _) =>
             {
-                var hwnd = new WindowInteropHelper(cursorHideWindow).Handle;
-                var exStyle = GetWindowLong(hwnd, GwlExStyle);
-                SetWindowLong(hwnd, GwlExStyle, exStyle | WsExToolWindow | WsExNoActivate);
+                cursorHideHwnd = new WindowInteropHelper(cursorHideWindow).Handle;
+                var exStyle = GetWindowLong(cursorHideHwnd, GwlExStyle);
+                SetWindowLong(cursorHideHwnd, GwlExStyle, exStyle | WsExToolWindow | WsExNoActivate);
             };
             cursorHideWindow.Left = -32000;
             cursorHideWindow.Top = -32000;
             cursorHideWindow.Show();
-            cursorHideWindow.Hide();
+            cursorHideHwnd = new WindowInteropHelper(cursorHideWindow).Handle;
         }
 
         if (edgeBadgeWindow is null)
@@ -659,6 +752,16 @@ internal sealed class SeamlessPhoneControlBridge
         {
             case WmMouseMove:
             {
+                if (awaitingAnchorLock)
+                {
+                    var landed = Math.Abs(hookStruct.pt.x - anchorX) <= 3 && Math.Abs(hookStruct.pt.y - anchorY) <= 3;
+                    if (landed || Environment.TickCount64 >= anchorLockDeadlineTickMs)
+                    {
+                        awaitingAnchorLock = false;
+                    }
+                    return (IntPtr)1;
+                }
+
                 var dx = hookStruct.pt.x - anchorX;
                 var dy = hookStruct.pt.y - anchorY;
                 if (dx == 0 && dy == 0)
@@ -689,7 +792,13 @@ internal sealed class SeamlessPhoneControlBridge
                     virtualPhoneX = 0;
                 }
 
-                EnqueueMouseReport(mouseButtons, (short)Math.Clamp(dx, -32767, 32767), (short)Math.Clamp(dy, -32767, 32767), 0, 0);
+                sendChannel?.Writer.TryWrite(new BridgeEvent
+                {
+                    Kind = BridgeEventKind.MouseMove,
+                    Buttons = mouseButtons,
+                    Dx = (short)Math.Clamp(dx, -32767, 32767),
+                    Dy = (short)Math.Clamp(dy, -32767, 32767)
+                });
                 return (IntPtr)1;
             }
             case WmLButtonDown:
@@ -813,25 +922,22 @@ internal sealed class SeamlessPhoneControlBridge
     private void EnterPhoneControl(int entryWinY, int vsLeft, int vsTop, int vsWidth, int vsHeight)
     {
         isControllingPhone = true;
+        awaitingAnchorLock = true;
+        anchorLockDeadlineTickMs = Environment.TickCount64 + 80;
         mouseButtons = 0;
         keyModifiers = 0;
         pressedKeys.Clear();
 
         var yNorm = Math.Clamp((entryWinY - vsTop) / (double)Math.Max(1, vsHeight - 1), 0.0, 1.0);
         virtualPhoneY = (int)Math.Round(yNorm * (phoneHeight - 1));
-        virtualPhoneX = activeEdge == PhoneScreenEdge.Right ? 16 : (phoneWidth - 17);
+        virtualPhoneX = activeEdge == PhoneScreenEdge.Right ? 24 : (phoneWidth - 25);
 
         anchorX = vsLeft + vsWidth / 2;
         anchorY = vsTop + vsHeight / 2;
 
-        if (cursorHideWindow is not null)
+        if (cursorHideHwnd != IntPtr.Zero)
         {
-            cursorHideWindow.Show();
-            var hwnd = new WindowInteropHelper(cursorHideWindow).Handle;
-            if (hwnd != IntPtr.Zero)
-            {
-                SetWindowPos(hwnd, new IntPtr(-1), anchorX - 32, anchorY - 32, 64, 64, 0x0010 | 0x0040);
-            }
+            SetWindowPos(cursorHideHwnd, new IntPtr(-1), anchorX - 32, anchorY - 32, 64, 64, 0x0010 | 0x0040);
         }
 
         _ = Application.Current.Dispatcher.BeginInvoke(() =>
@@ -858,22 +964,36 @@ internal sealed class SeamlessPhoneControlBridge
             settingCursorProgrammatically = false;
         }
 
-        // Home Android's cursor to the matching phone edge height
+        // Home Android's pointer cleanly in one batched write using modest Y steps to avoid acceleration overshoot
+        using var homing = new MemoryStream(256);
         if (activeEdge == PhoneScreenEdge.Right)
         {
-            EnqueueMouseReport(0, -4000, -4000, 0, 0);
-            EnqueueMouseReport(0, 12, (short)Math.Clamp(virtualPhoneY, 0, 32767), 0, 0);
+            WriteMousePacket(homing, 0, -4000, -4000, 0, 0);
+            WriteMousePacket(homing, 0, 12, 0, 0, 0);
         }
         else
         {
-            EnqueueMouseReport(0, 4000, -4000, 0, 0);
-            EnqueueMouseReport(0, -12, (short)Math.Clamp(virtualPhoneY, 0, 32767), 0, 0);
+            WriteMousePacket(homing, 0, 4000, -4000, 0, 0);
+            WriteMousePacket(homing, 0, -12, 0, 0, 0);
         }
+        var remainingY = virtualPhoneY;
+        while (remainingY > 0)
+        {
+            var step = (short)Math.Min(24, remainingY);
+            WriteMousePacket(homing, 0, 0, step, 0, 0);
+            remainingY -= step;
+        }
+        sendChannel?.Writer.TryWrite(new BridgeEvent
+        {
+            Kind = BridgeEventKind.RawPacket,
+            Payload = homing.ToArray()
+        });
     }
 
     private void ExitPhoneControl(double yNorm)
     {
         isControllingPhone = false;
+        awaitingAnchorLock = false;
         cooldownUntilTickMs = Environment.TickCount64 + 200;
 
         if (mouseButtons != 0)
@@ -888,8 +1008,15 @@ internal sealed class SeamlessPhoneControlBridge
             EnqueueKeyboardReport();
         }
 
-        cursorHideWindow?.Hide();
-        edgeBadgeWindow?.Hide();
+        if (cursorHideHwnd != IntPtr.Zero)
+        {
+            SetWindowPos(cursorHideHwnd, new IntPtr(-1), -32000, -32000, 64, 64, 0x0010);
+        }
+        _ = Application.Current.Dispatcher.BeginInvoke(() =>
+        {
+            edgeBadgeWindow?.Hide();
+            PhoneFocusChanged?.Invoke(false);
+        });
 
         var vsLeft = GetSystemMetrics(SmXVirtualScreen);
         var vsTop = GetSystemMetrics(SmYVirtualScreen);
@@ -909,19 +1036,19 @@ internal sealed class SeamlessPhoneControlBridge
         {
             settingCursorProgrammatically = false;
         }
-
-        _ = Application.Current.Dispatcher.BeginInvoke(() => PhoneFocusChanged?.Invoke(false));
     }
 
     private void EnqueueMouseReport(byte buttons, short dx, short dy, sbyte vWheel, sbyte hWheel)
     {
-        var report = new byte[7];
-        report[0] = buttons;
-        BinaryPrimitives.WriteInt16LittleEndian(report.AsSpan(1, 2), dx);
-        BinaryPrimitives.WriteInt16LittleEndian(report.AsSpan(3, 2), dy);
-        report[5] = unchecked((byte)vWheel);
-        report[6] = unchecked((byte)hWheel);
-        sendChannel?.Writer.TryWrite(BuildUhidInputMessage(MouseUhidId, report));
+        sendChannel?.Writer.TryWrite(new BridgeEvent
+        {
+            Kind = BridgeEventKind.MouseReport,
+            Buttons = buttons,
+            Dx = dx,
+            Dy = dy,
+            VWheel = vWheel,
+            HWheel = hWheel
+        });
     }
 
     private void EnqueueKeyboardReport()
@@ -932,7 +1059,11 @@ internal sealed class SeamlessPhoneControlBridge
         {
             report[2 + i] = pressedKeys[i];
         }
-        sendChannel?.Writer.TryWrite(BuildUhidInputMessage(KeyboardUhidId, report));
+        sendChannel?.Writer.TryWrite(new BridgeEvent
+        {
+            Kind = BridgeEventKind.KeyboardReport,
+            Payload = BuildUhidInputMessage(KeyboardUhidId, report)
+        });
     }
 
     private static byte[] BuildUhidCreateMessage(ushort id, ushort vendorId, ushort productId, string name, byte[] reportDesc)
@@ -952,13 +1083,13 @@ internal sealed class SeamlessPhoneControlBridge
         return buf;
     }
 
-    private static byte[] BuildUhidInputMessage(ushort id, byte[] report)
+    private static byte[] BuildUhidInputMessage(ushort id, ReadOnlySpan<byte> report)
     {
         var buf = new byte[1 + 2 + 2 + report.Length];
         buf[0] = MsgTypeUhidInput;
         BinaryPrimitives.WriteUInt16BigEndian(buf.AsSpan(1, 2), id);
         BinaryPrimitives.WriteUInt16BigEndian(buf.AsSpan(3, 2), (ushort)report.Length);
-        Buffer.BlockCopy(report, 0, buf, 5, report.Length);
+        report.CopyTo(buf.AsSpan(5));
         return buf;
     }
 
